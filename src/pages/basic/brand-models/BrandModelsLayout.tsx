@@ -229,10 +229,10 @@ export default function BrandModelsLayout() {
             label="廠牌代碼"
             rules={[
               { required: true, message: '請輸入廠牌代碼' },
-              { max: 15, message: '廠牌代碼最多 15 碼' },
+              { max: 20, message: '廠牌代碼最多 20 碼' },
               { pattern: /^[A-Z0-9#+]+$/, message: '廠牌代碼僅限輸入英文字母、數字、# 與 + 符號' }
             ]}
-            extra="最多 15 碼，僅限英文字母、數字、# 與 +，小寫將自動轉大寫。"
+            extra="最多 20 碼，僅限英文字母、數字、# 與 +，小寫將自動轉大寫。"
           >
             <Input 
               placeholder="例如：3M, NITTO" 
