@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
-import { App, Button, Card, Empty, Space, Spin, Tag, theme } from 'antd';
+import { App, Button, Card, Empty, Result, Space, Spin, Tag, theme } from 'antd';
 import Table from '@/components/Table/ErpTable';
 import { DeleteOutlined, EditOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -87,14 +87,14 @@ export default function ProductBom({ outputType, outputCode, isViewMode: isMaste
     onEditingChange?.(isHeaderEditing || isCreating || itemModalOpen);
   }, [isHeaderEditing, isCreating, itemModalOpen, onEditingChange]);
 
-  const { data: bomData, isLoading, refetch } = useQuery({
+  const { data: bomData, isLoading, isError, refetch, error } = useQuery({
     queryKey: ['bom', outputType, outputCode],
     queryFn: async (): Promise<BomContract | null> => {
       try {
         const res = await getBom(outputType, outputCode);
         return ((res.data as any)?.data ?? res.data ?? null) as BomContract | null;
       } catch (error: any) {
-        if (error?.response?.status === 404 || error?.response?.status === 400 || !error?.response) return null;
+        if (error?.response?.status === 404) return null;
         throw error;
       }
     },
@@ -150,10 +150,11 @@ export default function ProductBom({ outputType, outputCode, isViewMode: isMaste
     render: (_: unknown, record: any) => (
       <div style={{ display: 'inline-flex', alignItems: 'center', height: '24px', verticalAlign: 'middle' }}>
         <Space size={0}>
-        <Button type="text" size="small" className="text-blue-500 p-0" icon={<EditOutlined />} onClick={() => { if (!canEditContent || !hasBomUpdatePermission(useAuthStore.getState())) return; setEditingItem(record); setItemModalOpen(true); }} disabled={!canUpdateContent} />
+        <Button type="text" size="small" aria-label="編輯 BOM 明細" className="text-blue-500 p-0" icon={<EditOutlined />} onClick={() => { if (!canEditContent || !hasBomUpdatePermission(useAuthStore.getState())) return; setEditingItem(record); setItemModalOpen(true); }} disabled={!canUpdateContent} />
         <Button
           type="text"
           size="small"
+          aria-label="刪除 BOM 明細"
           danger
           icon={<DeleteOutlined />}
           disabled={!canEditContent}
@@ -198,6 +199,19 @@ export default function ProductBom({ outputType, outputCode, isViewMode: isMaste
   };
 
   if (isLoading) return <Spin className="w-full mt-10 flex justify-center" />;
+
+  if (isError) {
+    return (
+      <Card variant="borderless" className="mt-4">
+        <Result
+          status="error"
+          title="讀取 BOM 失敗"
+          subTitle={error instanceof Error ? error.message : '目前無法取得 BOM 資料，請稍後重試。'}
+          extra={<Button type="primary" onClick={() => refetch()}>重新載入</Button>}
+        />
+      </Card>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

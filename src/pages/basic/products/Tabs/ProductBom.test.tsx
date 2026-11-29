@@ -170,13 +170,13 @@ describe('BOM 更新權限', () => {
     const toggle = await activeSwitch();
     expect(toggle).toBeDisabled();
     expect(screen.queryByRole('button', { name: /編\s*輯$/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'edit' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '編輯 BOM 明細' })).toBeDisabled();
     await userEvent.click(toggle);
     await act(async () => { fireEvent.submit(container.querySelector('#bomHeaderForm')!); });
     expect(updateBom).not.toHaveBeenCalled();
     expect(updateBomItem).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /新增物料/ })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'delete' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '刪除 BOM 明細' })).toBeEnabled();
   }, 30000);
 
   it.each([
@@ -314,7 +314,7 @@ describe('BOM 更新權限', () => {
     bom.items = [{ code: 'ITEM-001', materialCode: 'OX-SR-0.1-R', quantity: 1 }];
     renderBom(outputType);
     await activeSwitch();
-    await userEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await userEvent.click(screen.getByRole('button', { name: '編輯 BOM 明細' }));
     await screen.findByRole('dialog');
     await act(async () => {
       fireEvent.submit(document.querySelector('#bomItemForm')!);
@@ -322,7 +322,7 @@ describe('BOM 更新權限', () => {
     });
     expect(updateBomItem).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'edit' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '編輯 BOM 明細' })).toBeDisabled();
   }, 30000);
 
   it('權限在開關點擊事件處理前撤銷時，handler 不得呼叫更新 API', async () => {
@@ -357,10 +357,10 @@ describe('BOM 更新權限', () => {
     renderBom(outputType);
     await activeSwitch();
     expect(screen.getByRole('button', { name: /編\s*輯$/ })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'edit' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'delete' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '編輯 BOM 明細' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '刪除 BOM 明細' })).toBeEnabled();
     expect(screen.getByRole('button', { name: /新增物料/ })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await userEvent.click(screen.getByRole('button', { name: '編輯 BOM 明細' }));
     await screen.findByRole('dialog');
     await act(async () => { fireEvent.submit(document.querySelector('#bomItemForm')!); });
     await waitFor(() => expect(updateBomItem).toHaveBeenCalledExactlyOnceWith(outputType, getTestOutputCode(outputType), 'ITEM-001', {
@@ -377,7 +377,7 @@ describe('BOM 更新權限', () => {
       materialCode: 'OX-SS-0.1-S', quantity: 2, scrapPercentage: 0, width: undefined, specification: '', notes: '',
     }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await userEvent.click(screen.getByRole('button', { name: '刪除 BOM 明細' }));
     await screen.findByText('確定移除？此操作無法還原。');
     await userEvent.click(await screen.findByRole('button', { name: 'OK' }));
     await waitFor(() => expect(deleteBomItem).toHaveBeenCalledExactlyOnceWith(outputType, getTestOutputCode(outputType), 'ITEM-001'));
@@ -389,12 +389,12 @@ describe('BOM 更新權限', () => {
     bom.items = [{ code: 'ITEM-001', materialCode: 'OX-SR-0.1-R', quantity: 1 }];
     renderBom();
     await activeSwitch();
-    const edit = screen.getByRole('button', { name: 'edit' });
+    const edit = screen.getByRole('button', { name: '編輯 BOM 明細' });
     expect(edit).toBeDisabled();
     await userEvent.click(edit);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /新增物料/ })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'delete' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '刪除 BOM 明細' })).toBeEnabled();
   }, 30000);
 
   it('明細表單驗證期間撤銷 Update 時不送出更新，並關閉既有明細編輯', async () => {
@@ -402,7 +402,7 @@ describe('BOM 更新權限', () => {
     bom.items = [{ code: 'ITEM-001', materialCode: 'OX-SR-0.1-R', quantity: 1 }];
     renderBom();
     await activeSwitch();
-    await userEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await userEvent.click(screen.getByRole('button', { name: '編輯 BOM 明細' }));
     await screen.findByRole('dialog');
     await act(async () => {
       fireEvent.submit(document.querySelector('#bomItemForm')!);
@@ -556,6 +556,33 @@ describe('BOM 更新權限', () => {
     await waitFor(() => expect(createBom).toHaveBeenCalledWith(expect.objectContaining({ semiFinishedInspectionSpec: { standardWidthMm: 12.3456, standardLength: null } })));
   });
 
+});
+
+it('僅 404 顯示空 BOM；500 與網路錯誤顯示讀取失敗並可重試', async () => {
+  getBom.mockRejectedValueOnce({ response: { status: 404 } });
+  renderBom();
+  expect(await screen.findByText('尚未建立 BOM 表')).toBeInTheDocument();
+
+  cleanup();
+  clients.splice(0).forEach((client) => client.clear());
+  getBom.mockRejectedValueOnce({ response: { status: 500 } });
+  renderBom();
+  expect(await screen.findByText('讀取 BOM 失敗')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重新載入' })).toBeInTheDocument();
+
+  cleanup();
+  clients.splice(0).forEach((client) => client.clear());
+  getBom.mockRejectedValueOnce(new Error('network offline'));
+  renderBom();
+  expect(await screen.findByText('讀取 BOM 失敗')).toBeInTheDocument();
+  expect(screen.queryByText('尚未建立 BOM 表')).not.toBeInTheDocument();
+});
+
+it('BOM 明細純圖示操作具明確可存取名稱', async () => {
+  bom.items = [{ code: 'ITEM-001', materialCode: 'OX-SR-0.1-R', quantity: 1 }];
+  renderBom();
+  expect(await screen.findByRole('button', { name: '編輯 BOM 明細' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '刪除 BOM 明細' })).toBeInTheDocument();
 });
 
 it('半成品規格兩欄均清空時明確清除整份規格', async () => {

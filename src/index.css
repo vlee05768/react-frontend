@@ -34,10 +34,41 @@
 body {
   margin: 0;
   padding: 0;
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden; /* 強制不出現全域滾動條 */
+  min-width: 0;
+  min-height: 100%;
+  overflow-x: hidden;
 }
+
+.standard-erp-table-root .ant-table-wrapper { height: 100%; display: flex; flex-direction: column; }
+.standard-erp-table-root .ant-spin-nested-loading,
+.standard-erp-table-root .ant-spin,
+.standard-erp-table-root .ant-spin-container { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.standard-erp-table-root .ant-table,
+.standard-erp-table-root .ant-table-container { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.standard-erp-table-root .ant-table-content,
+.standard-erp-table-root .ant-table-body { flex: 1; overflow-x: auto !important; overflow-y: auto !important; max-height: none !important; }
+.standard-erp-table-root .ant-table-content,
+.standard-erp-table-root .ant-table-body { scroll-behavior: auto; }
+.standard-erp-table-root .ant-table-content[tabindex],
+.standard-erp-table-root .ant-table-body[tabindex] { outline: none; }
+.standard-erp-table-root .ant-table-content:focus,
+.standard-erp-table-root .ant-table-body:focus { outline: 2px solid var(--ant-color-primary); outline-offset: -2px; }
+.standard-erp-table-root .ant-table-pagination { margin-top: auto !important; margin-bottom: 0 !important; padding: 12px 0 4px !important; }
+.standard-erp-table-root .ant-table-thead > tr > th { text-align: center !important; }
+.standard-erp-table-root .ant-table-tbody > tr > td,
+.standard-erp-table-root .ant-table-thead > tr > th { vertical-align: middle; }
+.standard-erp-table-root .ant-table-tbody > tr > td > span:not(.ant-tag),
+.standard-erp-table-root .ant-table-thead > tr > th > span {
+  display: inline-block;
+  line-height: 24px;
+  vertical-align: middle;
+  width: 100%;
+}
+.standard-erp-table-root .ant-table-column-title,
+.standard-erp-table-root .ant-table-column-sorters { min-width: 0; }
+.standard-erp-table-root .ant-table-cell[style*="text-align: right"],
+.standard-erp-table-root .text-right,
+.standard-erp-table-root .tabular-nums { font-variant-numeric: tabular-nums; }
 
 .ant-menu-title-content {
   display: inline-block !important;
@@ -145,7 +176,7 @@ body {
 }
 
 :where(.dark, .dark *) .ant-table-wrapper .ant-table-tbody > tr.deleting-row-highlight > td {
-  background-color: #5c1b22 !important;
+  background-color: var(--ant-color-error-bg) !important;
 }
 
 .ant-table-wrapper .ant-table-tbody > tr.deleting-row-highlight:hover > td {
@@ -153,7 +184,7 @@ body {
 }
 
 :where(.dark, .dark *) .ant-table-wrapper .ant-table-tbody > tr.deleting-row-highlight:hover > td {
-  background-color: #7a222c !important;
+  background-color: var(--ant-color-error-bg-hover) !important;
 }
 
 /* Color overrides for disabled InputNumber fields in QC Form */
@@ -242,6 +273,18 @@ body {
     0 4px 20px rgba(0, 0, 0, 0.5) !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .ant-input:focus,
+  .ant-input-focused,
+  .ant-select-focused .ant-select-selector,
+  .ant-input-number-focused,
+  .ant-picker-focused {
+    animation: none !important;
+    outline: 2px solid var(--ant-color-primary) !important;
+    outline-offset: 2px;
+  }
+}
+
 @keyframes focus-breathe {
   0% {
     box-shadow: 
@@ -267,7 +310,7 @@ body {
 .ant-picker:not(.ant-picker-disabled) .ant-picker-input > input,
 .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled),
 .ant-radio-wrapper:not(.ant-radio-wrapper-disabled) {
-  color: rgba(0, 0, 0, 0.65) !important;
+  color: var(--ant-color-text) !important;
 }
 
 :where(.dark, .dark *) .ant-input:not(.ant-input-disabled),
@@ -276,7 +319,7 @@ body {
 :where(.dark, .dark *) .ant-picker:not(.ant-picker-disabled) .ant-picker-input > input,
 :where(.dark, .dark *) .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled),
 :where(.dark, .dark *) .ant-radio-wrapper:not(.ant-radio-wrapper-disabled) {
-  color: rgba(255, 255, 255, 0.65) !important;
+  color: var(--ant-color-text) !important;
 }
 
 /* === 全系統唯讀表單 (View-Mode Form) 視覺美化補丁 === */
@@ -388,6 +431,12 @@ input:-webkit-autofill:active {
 /* 1. 解除容器裁剪阻礙，防範游標停在捲軸上時觸發 mouseleave 震盪 */
 .ant-table-container {
   position: relative !important;
+}
+
+@media (max-width: 767px) {
+  #root { min-height: 100dvh; }
+  .ant-layout { min-width: 0; }
+  .ant-layout-content { min-width: 0; overflow: auto !important; }
 }
 
 /* 常態固定表格體雙向捲軸，防止游標 hover 狀態改變引發 overflow-x 動態變更與閃爍 */

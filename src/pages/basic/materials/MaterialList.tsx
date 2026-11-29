@@ -2,7 +2,7 @@
 import PageCard from '@/components/common/PageCard';
 import { getApiMutationErrorMessage, getMaterialDeleteNotice } from "@/utils/apiErrorDisplay";
 import { useParams, useNavigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Spin, Button, Modal, Space, Divider, Drawer, App } from 'antd';
 import { SearchOutlined, PlusOutlined, EditOutlined, ClearOutlined, SaveOutlined, CalculatorOutlined } from '@ant-design/icons';
 import { TableActions } from '@/utils/tableActions';
@@ -43,6 +43,8 @@ export default function MaterialList() {
   const { params, setParams, resetParams } = useMaterialQueryStore();
   const { hasPermission, user } = useAuthStore();
   const [isCreateDrawerOpen, setIsCreateDrawerOpen] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [isBomEditing, setIsBomEditing] = useState(false);
 
@@ -84,14 +86,18 @@ export default function MaterialList() {
   const [activeTab, setActiveTab] = useState('master_info');
 
   useEffect(() => {
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
     if (isCreateDrawerOpen || isDrawerEditing) {
-      setTimeout(() => {
-        const firstInput = document.querySelector('.ant-drawer-body form input:not([disabled]), .ant-drawer-body form textarea:not([disabled]), .ant-drawer-body form span.ant-select-selection-search-input:not([disabled])') as HTMLElement;
-        if (firstInput) {
-          firstInput.focus();
-        }
+      focusTimerRef.current = setTimeout(() => {
+        const firstInput = drawerRef.current?.querySelector('form input:not([disabled]), form textarea:not([disabled]), form span.ant-select-selection-search-input:not([disabled])') as HTMLElement | null;
+        firstInput?.focus();
+        focusTimerRef.current = null;
       }, ANIMATION_DELAY_MS);
     }
+    return () => {
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    };
   }, [isCreateDrawerOpen, isDrawerEditing]);
 
   useEffect(() => {
@@ -145,7 +151,7 @@ export default function MaterialList() {
       queryClient.invalidateQueries({ queryKey: ['materialList'] });
     },
     onError: (error: any) => {
-      Modal.error({ centered: true, title: '錯誤提示', content: getApiMutationErrorMessage(error, '新增失敗') });
+      modal.error({ centered: true, title: '錯誤提示', content: getApiMutationErrorMessage(error, '新增失敗') });
     }
   });
 
@@ -160,7 +166,7 @@ export default function MaterialList() {
       queryClient.invalidateQueries({ queryKey: ['materialDetail'] });
     },
     onError: (error: any) => {
-      Modal.error({ centered: true, title: '錯誤提示', content: getApiMutationErrorMessage(error, '更新失敗') });
+      modal.error({ centered: true, title: '錯誤提示', content: getApiMutationErrorMessage(error, '更新失敗') });
     }
   });
 
@@ -174,9 +180,9 @@ export default function MaterialList() {
     onError: (error: any) => {
       const notice = getMaterialDeleteNotice(error);
       if (notice.isBlocked) {
-        Modal.warning({ centered: true, title: notice.title, content: notice.content });
+        modal.warning({ centered: true, title: notice.title, content: notice.content });
       } else {
-        Modal.error({ centered: true, title: notice.title, content: notice.content });
+        modal.error({ centered: true, title: notice.title, content: notice.content });
       }
     }
   });
@@ -256,15 +262,21 @@ export default function MaterialList() {
         if (conflictItem) {
           const existingFormText = conflictItem.materialForm === "R" ? "捲材" : "片材";
           const currentFormText = currentForm === "R" ? "捲材" : "片材";
-          Modal.error({
+          modal.error({
             centered: true,
             title: "防呆提示",
             content: `廠牌「${brand}」與型號「${modelNo}」在系統中已設定為「${existingFormText}」，不允許同時新增為「${currentFormText}」！`,
           });
-          return; // 阻擋儲存
+          return;
         }
       } catch (err) {
         logger.error('material.brand-model.conflict-check.failed');
+        modal.error({
+          centered: true,
+          title: '無法確認原料型態',
+          content: '目前無法完成同廠牌與型號的防重檢查，為避免建立重複原料，請檢查網路後重新儲存。',
+        });
+        return;
       }
 
       createMutation.mutate(values);
@@ -403,6 +415,15 @@ export default function MaterialList() {
         size={DRAWER_WIDTH_MAIN}
         onClose={closeViewDrawer}
         open={!!viewId || isCreateDrawerOpen}
+        rootClassName="material-drawer-focus-root"
+        afterOpenChange={(open) => {
+          if (open) drawerRef.current = document.querySelector('.material-drawer-focus-root') as HTMLDivElement | null;
+          else {
+            if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+            focusTimerRef.current = null;
+            drawerRef.current = null;
+          }
+        }}
         mask={{ closable: isViewMode }}
         keyboard={isViewMode}
       >

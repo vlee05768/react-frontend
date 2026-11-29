@@ -4,10 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>模切業 ERP 系統標準操作手冊</title>
-    <!-- MathJax for rendering LaTeX formulas -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/polyfill/3.25.1/polyfill.min.js?features=es6"></script>
-    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="./manual-utilities.css">
     <style>
         :root {
             /* Dark Mode (Default - Catppuccin Mocha) */
@@ -742,7 +739,7 @@
 <li><strong><code>明細規格寬度 (Width)</code></strong> [數值框 | <strong>必填，捲材專用</strong>]：單位為毫米 (mm)。</li>
 <li><strong><code>明細規格長度 (Length)</code></strong> [數值框 | <strong>必填，捲材專用</strong>]：單位為公尺 (m)。</li>
 <li><strong><code>明細單價 (UnitPrice)</code></strong> [數值框 | <strong>必填</strong>]：捲材按 <strong>平方公尺 m² (SQM)</strong> 單價報價；片材按單片計。</li>
-<li><strong><code>明細採購數量 (Qty)</code></strong> [數值框 | <strong>必填</strong>]：系統會將寬長自動連動計算為實體面積 <strong>m² (SQM)</strong> 作為落庫數量，金額小計 = 面積 $\times$ 單價。</li>
+<li><strong><code>明細採購數量 (Qty)</code></strong> [數值框 | <strong>必填</strong>]：系統會將寬長自動連動計算為實體面積 <strong>m² (SQM)</strong> 作為落庫數量，金額小計 = 面積 × 單價。</li>
 </ul>
 <h3>🛠️ 2.2 採購單標準操作說明 (SOP)</h3>
 <ol>
@@ -828,8 +825,8 @@
 <ul>
 <li><strong>生命週期流轉</strong>：製令會嚴格流轉經 <code>Draft</code> (草稿) ➔ <code>製令備料</code> ➔ <code>貼合</code> ➔ <code>生產</code> ➔ <code>完工入庫</code> ➔ <code>製令退料入庫</code> 等六個階段，並於上方進度條呈現藍色打勾標識（圖六之二）。</li>
 <li><strong>BOM 標準用量自動配平公式</strong>：<ul>
-<li><strong>捲料 (Roll)</strong>：總長度 (M) = 預計產量 $\times$ BOM.Qty / 模具穴數 $\times$ 跳步 (Pitch) / 1000（自動四捨五入至小數後 2 位，圖六之三）。</li>
-<li><strong>片料 (Sheet)</strong>：需求張數 = BOM.Qty $\times$ 預計產量。</li>
+<li><strong>捲料 (Roll)</strong>：總長度 (M) = 預計產量 × BOM.Qty / 模具穴數 × 跳步 (Pitch) / 1000（自動四捨五入至小數後 2 位，圖六之三）。</li>
+<li><strong>片料 (Sheet)</strong>：需求張數 = BOM.Qty × 預計產量。</li>
 </ul>
 </li>
 <li><strong>備料明細保護</strong>：材料明細為系統根據 BOM 自動展開的作業快照，<strong>完全唯讀</strong>，防止現場人員任意修改標準消耗量（圖六之三）。</li>
@@ -1057,7 +1054,7 @@
 </ul>
 </li>
 <li><strong><code>系統建議售價</code></strong> [顯示框 | <strong>唯讀</strong>]：<ul>
-<li><strong>推算公式</strong>：$$\text{建議售價} = \frac{\text{BOM 成本} + \text{製造費用}}{1 - \text{預期毛利率}}$$</li>
+<li><strong>推算公式</strong>：建議售價 =（BOM 成本 + 製造費用）÷（1 − 預期毛利率）</li>
 <li><strong>用途</strong>：防止銷售人員盲目殺價、確保每一筆銷售訂單皆在利潤紅線之上。</li>
 </ul>
 </li>

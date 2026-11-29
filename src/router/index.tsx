@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ReactNode, type LazyExoticComponent, type ComponentType } from 'react';
-import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
-import { Spin } from 'antd';
+import { createBrowserRouter, Navigate, useLocation, useRouteError, isRouteErrorResponse, useNavigate } from 'react-router-dom';
+import { Spin, Result, Button } from 'antd';
 import { ROUTES } from '@/constants/routes';
 import AuthLayout from '@/layouts/AuthLayout';
 import Login from '@/pages/auth/Login';
@@ -12,6 +12,27 @@ import Forbidden from '@/pages/exception/403';
 import Dashboard from '@/pages/Dashboard';
 import MainLayout from '@/layouts/MainLayout';
 import { useAuthStore } from '@/stores/useAuthStore';
+
+// 路由層錯誤回復：保留可重試及返回上一頁操作。
+export function RouteErrorBoundary() {
+  const error = useRouteError();
+  const navigate = useNavigate();
+  const description = isRouteErrorResponse(error)
+    ? `${error.status} ${error.statusText || '頁面載入失敗'}`
+    : '頁面發生非預期錯誤，請重新載入或返回上一頁。';
+
+  return (
+    <Result
+      status="error"
+      title="頁面載入失敗"
+      subTitle={description}
+      extra={[
+        <Button key="retry" type="primary" onClick={() => window.location.reload()}>重新載入</Button>,
+        <Button key="back" onClick={() => navigate(-1)}>返回上一頁</Button>,
+      ]}
+    />
+  );
+}
 
 // 路由延遲載入封裝輔助 HOC
 const withSuspense = <P extends object>(
@@ -101,6 +122,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 export const router = createBrowserRouter([
   {
     element: <AuthLayout />,
+    errorElement: <RouteErrorBoundary />,
     children: [
       { path: ROUTES.LOGIN, element: <Login /> },
       { path: ROUTES.FORGET_PASSWORD, element: <ForgetPassword /> },
@@ -115,6 +137,7 @@ export const router = createBrowserRouter([
         <MainLayout />
       </ProtectedRoute>
     ),
+    errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <Dashboard /> },
       { path: 'basic/employees/:viewId?', element: <Employee /> },
@@ -162,6 +185,6 @@ export const router = createBrowserRouter([
       { path: 'basic/business-partners/:viewId?', element: <BusinessPartnerList /> },
     ]
   },
-  { path: ROUTES.FORBIDDEN, element: <Forbidden /> },
-  { path: '*', element: <NotFound /> },
+  { path: ROUTES.FORBIDDEN, element: <Forbidden />, errorElement: <RouteErrorBoundary /> },
+  { path: '*', element: <NotFound />, errorElement: <RouteErrorBoundary /> },
 ]);

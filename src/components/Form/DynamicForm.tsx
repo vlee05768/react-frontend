@@ -1,5 +1,5 @@
-import { useMemo, useRef, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { useMemo, useRef, useEffect, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import type { DefaultValues, Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -63,6 +63,8 @@ export function DynamicForm<TValues extends Record<string, any>>({
   const formWrapperRef = useRef<HTMLDivElement>(null);
   const schemaRef = useRef<z.ZodTypeAny>(z.object({}));
   const hasFocusedRef = useRef(false);
+  const [activeTab, setActiveTab] = useState<string | undefined>();
+  const pendingErrorFocusRef = useRef<string | null>(null);
 
   // 2. 初始化 RHF
   const methods = useForm<TValues>({
@@ -74,10 +76,10 @@ export function DynamicForm<TValues extends Record<string, any>>({
     },
   });
 
-  const { control, handleSubmit, watch, setValue, clearErrors, trigger, formState: { isDirty } } = methods;
+  const { control, handleSubmit, setValue, clearErrors, trigger, formState: { isDirty } } = methods;
 
   // 3. 監聽所有表單數值，建立執行期上下文 (Context)
-  const currentValues = watch() as TValues;
+  const currentValues = useWatch({ control }) as TValues;
   const context: FormContext<TValues> = useMemo(() => ({ values: currentValues }), [currentValues]);
 
   // 💡 使用 Ref 儲存最新的回呼，防止外部傳入 inline 匿名函數時引發無效重渲染遞迴
@@ -236,15 +238,16 @@ export function DynamicForm<TValues extends Record<string, any>>({
       const timer = setTimeout(() => {
         if (formWrapperRef.current) {
           // 找出第一個可以輸入且沒有被 disabled/readonly 的元素
+          const activeElement = document.activeElement;
           const focusableElements = formWrapperRef.current.querySelectorAll(
-            'input:not([disabled]):not([readonly]):not([type="hidden"]), textarea:not([disabled]):not([readonly])'
+            'input:not([disabled]):not([readonly]):not([type="hidden"]), textarea:not([disabled]):not([readonly]), .ant-select-selector:not(.ant-select-disabled .ant-select-selector), .ant-picker:not(.ant-picker-disabled)'
           );
           
           for (let i = 0; i < focusableElements.length; i++) {
             const el = focusableElements[i] as HTMLElement;
             // 確保元素是可見的
             if (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0) {
-              el.focus();
+              if (activeElement === document.body || !formWrapperRef.current.contains(activeElement)) el.focus();
               hasFocusedRef.current = true; // 💡 標記為已聚焦過，防後續重新渲染搶奪 Focus
               break;
             }
@@ -289,11 +292,35 @@ export function DynamicForm<TValues extends Record<string, any>>({
   // 表單驗證失敗時，自動 focus 第一個錯誤欄位
   const handleInternalError = (errors: any) => {
     logger.warn('form.validation.failed');
-    const firstErrorKey = Object.keys(errors)[0];
+    const findFirstError = (node: any, prefix = ''): string | undefined => {
+      for (const key of Object.keys(node || {})) {
+        const value = node[key];
+        const name = prefix ? `${prefix}.${key}` : key;
+        if (value && typeof value === 'object' && ('message' in value || 'type' in value)) return name;
+        const nested = value && typeof value === 'object' ? findFirstError(value, name) : undefined;
+        if (nested) return nested;
+      }
+      return undefined;
+    };
+    const firstErrorKey = findFirstError(errors);
     if (firstErrorKey && formWrapperRef.current) {
+      const fieldConfig = fields.find((field) => String(field.name) === firstErrorKey);
+      const targetGroup = fieldConfig?.group || '基本資訊';
+      if (layoutType === 'tabs') {
+        const currentTab = activeTab || Object.keys(groupedFields).find((group) => groupedFields[group].length > 0);
+        if (targetGroup !== currentTab) {
+          pendingErrorFocusRef.current = firstErrorKey;
+          setActiveTab(targetGroup);
+        } else focusErrorField(firstErrorKey);
+      } else focusErrorField(firstErrorKey);
+    }
+  };
+
+  const focusErrorField = (firstErrorKey: string) => {
+    if (formWrapperRef.current) {
       // 嘗試尋找元件：1. 透過 id, 2. 透過 name
       const element = formWrapperRef.current.querySelector(
-        `#${firstErrorKey}, [name="${firstErrorKey}"]`
+        `#${CSS.escape(firstErrorKey)}, [name="${CSS.escape(firstErrorKey)}"]`
       ) as HTMLElement;
       
       if (element) {
@@ -304,13 +331,21 @@ export function DynamicForm<TValues extends Record<string, any>>({
           
         if (typeof focusTarget.focus === 'function') {
           // 平滑捲動至該元素
-          focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          focusTarget.scrollIntoView({ behavior: 'auto', block: 'center' });
           // 延遲一點時間讓它確保拿到焦點
-          setTimeout(() => focusTarget.focus(), 100);
+          setTimeout(() => focusTarget.focus(), 50);
         }
       }
     }
   };
+
+  useEffect(() => {
+    if (pendingErrorFocusRef.current && activeTab) {
+      const name = pendingErrorFocusRef.current;
+      pendingErrorFocusRef.current = null;
+      window.setTimeout(() => focusErrorField(name), 0);
+    }
+  }, [activeTab]);
 
   return (
     <div ref={formWrapperRef} className={`dynamic-form-wrapper ${className || ''}`}>
@@ -326,6 +361,8 @@ export function DynamicForm<TValues extends Record<string, any>>({
             }}
           >
             <Tabs
+              activeKey={activeTab}
+              onChange={setActiveTab}
               type="line"
               size="small"
               className="dynamic-form-tabs mt-1"

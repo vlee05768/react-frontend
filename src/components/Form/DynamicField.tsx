@@ -135,12 +135,16 @@ export const DynamicField: React.FC<DynamicFieldProps> = ({ config, control, set
         const isRequired = typeof config.required === 'function' ? config.required(context) : config.required;
 
         const { isCode, ...safeComponentProps } = componentProps || {};
-        const fieldId = safeComponentProps?.id || config.name;
+        const fieldId = safeComponentProps?.id || String(config.name);
+        const errorId = `${fieldId}-error`;
+        const describedBy = [safeComponentProps?.['aria-describedby'], error ? errorId : undefined].filter(Boolean).join(' ') || undefined;
 
         const commonProps = {
           ...field,
           id: fieldId, // 確保元件有 ID 供自動 focus
           ...safeComponentProps,
+          'aria-invalid': error ? true : undefined,
+          'aria-describedby': describedBy,
           placeholder: (isViewMode && (field.value === null || field.value === undefined || field.value === '')) ? '' : safeComponentProps?.placeholder,
           className: safeComponentProps?.className ? `${safeComponentProps.className} w-full` : 'w-full',
           onChange: handleChange,
@@ -206,7 +210,7 @@ export const DynamicField: React.FC<DynamicFieldProps> = ({ config, control, set
             return (
                 <Form.Item
                   validateStatus={error ? 'error' : ''}
-                  help={error?.message}
+                  help={error?.message ? <span id={errorId}>{error.message}</span> : null}
                   required={isRequired || (!!config.validation && !config.validation.isOptional()) || !!config.dynamicValidation}
                 >
                   <div className="flex items-center h-[32px] mt-[30px]">
@@ -230,8 +234,9 @@ export const DynamicField: React.FC<DynamicFieldProps> = ({ config, control, set
         return (
           <Form.Item
             label={resolvedLabel}
+            htmlFor={fieldId}
             validateStatus={error ? 'error' : ''}
-            help={error?.message}
+            help={error?.message ? <span id={errorId}>{error.message}</span> : null}
             required={showRequiredMark}
           >
             {ComponentNode}

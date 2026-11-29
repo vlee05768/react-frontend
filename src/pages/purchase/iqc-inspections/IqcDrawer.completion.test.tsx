@@ -20,7 +20,7 @@ vi.mock('@/hooks/useFileDownload', () => ({ useFileDownload: () => ({ downloadFi
 vi.mock('@/components/Form/DynamicForm', () => ({ DynamicForm: () => null }));
 vi.mock('@/components/Form/AsyncSelect', () => ({ AsyncSelect: () => null }));
 vi.mock('@/components/common/ActionBar', () => ({ ActionBar: ({ actions }: any) => <div>{actions}</div> }));
-vi.mock('@/components/Table/ErpTable', () => ({ default: ({ dataSource, columns }: any) => <div>{dataSource.map((row: any, i: number) => <div key={row.id ?? row.rollNo}>{columns.map((col: any, j: number) => <div key={j}>{col.render ? col.render(row[col.dataIndex], row, i) : row[col.dataIndex]}</div>)}</div>)}</div> }));
+vi.mock('@/components/Table/ErpTable', () => ({ default: ({ dataSource, columns }: any) => <table><tbody>{dataSource.map((row: any, i: number) => <tr data-row-key={row.id ?? row.rollNo} key={row.id ?? row.rollNo}>{columns.map((col: any, j: number) => <td key={j}>{col.render ? col.render(row[col.dataIndex], row, i) : row[col.dataIndex]}</td>)}</tr>)}</tbody></table> }));
 
 beforeEach(() => {
   access.permissions = ['Purchase.IqcInspections.View', 'Purchase.IqcInspections.ConcessionReview', 'Purchase.IqcInspections.CancelConfirm'];
@@ -35,17 +35,18 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function renderInspection(measuredValue: string, isOk: boolean | null, post = true, sampleIsOk: boolean | null = true, overrides: any = {}, dimensions: { thickness?: string; width?: string; length?: string } = {}) {
   api.complete.mockReset();
+  const sampleCount = overrides.sampleCount ?? 1;
   api.detail.mockResolvedValue({ data: { data: {
     ...overrides, lotNo: 'IQC-TEST', materialForm: overrides.materialForm ?? 'S', revision: 1, inspectionStatus: overrides.inspectionStatus ?? 'Pending', inspectorId: 'EMP-1', incomingStorageCode: 'ST-1', rollCount: overrides.rollCount ?? 1,
     standardCoreDiaMm: overrides.standardCoreDiaMm === undefined ? 76.2 : overrides.standardCoreDiaMm, standardThickness: 0.05, standardWidth: 150, standardLength: 300,
-    groups: [{ id: 'g1', supplierLotNo: 'LOT', allocatedQty: overrides.rollCount ?? 1, sampleQty: 1, samples: [{ sampleId: 'sample-1' }] }],
-    rolls: [{ sampleId: 'sample-1', seq: 1, rollNo: 'S1', supplierLotNo: 'LOT', actualQtyAux: 1, measuredCoreDiaMm: 86, measuredOuterDiaMm: 160.5, measuredSampleThicknessMm: 0.05, appearance: overrides.appearance === undefined ? 'Pass' : overrides.appearance, isOk: sampleIsOk, defectReason: overrides.sampleDefectReason === undefined ? (sampleIsOk === false ? '外觀異常' : null) : overrides.sampleDefectReason, inspectionItems: [
+    groups: [{ id: 'g1', supplierLotNo: 'LOT', allocatedQty: overrides.rollCount ?? 1, sampleQty: sampleCount, samples: Array.from({ length: sampleCount }, (_, index) => ({ sampleId: `sample-${index + 1}` })) }],
+    rolls: Array.from({ length: sampleCount }, (_, index) => ({ sampleId: `sample-${index + 1}`, seq: index + 1, rollNo: `S${index + 1}`, supplierLotNo: 'LOT', actualQtyAux: 1, measuredCoreDiaMm: 86, measuredOuterDiaMm: 160.5, measuredSampleThicknessMm: 0.05, appearance: overrides.appearance === undefined ? 'Pass' : overrides.appearance, isOk: sampleIsOk, defectReason: overrides.sampleDefectReason === undefined ? (sampleIsOk === false ? '外觀異常' : null) : overrides.sampleDefectReason, inspectionItems: [
       { itemCode: 'thickness', itemName: '厚度', measuredValue: dimensions.thickness ?? '0.05', isOk: true },
       { itemCode: 'width', itemName: '寬度', measuredValue: dimensions.width ?? '150', isOk: true },
       { itemCode: 'length', itemName: '長度', measuredValue: dimensions.length ?? '300', isOk: true },
       ...(overrides.materialForm === 'R' ? [{ itemCode: 'core_dia', itemName: '管芯', measuredValue: '86', isOk: true }] : []),
       { itemCode: 'extra', itemName: '黏著力', measuredValue, isOk },
-    ] }],
+    ] })),
   } } });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={qc}><App><IqcDrawer iqcRecordId="test" open onClose={() => {}} onSuccess={() => {}} /></App></QueryClientProvider>);
@@ -112,6 +113,27 @@ it('blocks posting when a required sample is unjudged even if its items passed',
   expect(await screen.findByText(/第 1 包\/片.*樣品.*判定/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /確認過帳/ })).toBeNull();
   expect(api.complete).not.toHaveBeenCalled();
+});
+
+it('漏填量測值時聚焦至第一個錯誤樣品欄位，樣品控制標籤含明確序號', async () => {
+  await renderInspection('10', true, true, true, {}, { thickness: '' });
+  const thickness = screen.getByRole('textbox', { name: '第 1 筆樣品實測厚度' });
+  expect(screen.getAllByLabelText(/第 1 筆樣品/).length).toBeGreaterThan(1);
+  await waitFor(() => expect(document.activeElement).toBe(thickness));
+});
+
+it('同批多筆樣品具有不同序號標籤，並可分別輸入量測值', async () => {
+  await renderInspection('10', true, false, true, { sampleCount: 3, rollCount: 3 });
+  const secondSampleThickness = screen.getByRole('textbox', { name: '第 2 筆樣品實測厚度' });
+  const thirdSampleJudgment = screen.getByRole('radiogroup', { name: '第 3 筆樣品判定' });
+  expect(screen.getAllByRole('textbox', { name: /第 \d 筆樣品實測厚度/ })).toHaveLength(3);
+  expect(thirdSampleJudgment).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: /編輯/ }));
+  fireEvent.change(secondSampleThickness, { target: { value: '0.051' } });
+  fireEvent.blur(secondSampleThickness);
+  await waitFor(() => expect(secondSampleThickness).toHaveValue('0.051'));
+  expect(screen.getByRole('textbox', { name: '第 1 筆樣品實測厚度' })).toHaveValue('0.05');
 });
 
 it('allows a manually passed sample to complete with matching judgment in both payloads', async () => {
@@ -353,4 +375,27 @@ it('客供料存在異常樣品時預設整批退回且不開放特採選項', a
   expect(await screen.findByRole('button', { name: /確認過帳/ })).toBeTruthy();
   expect(screen.queryByText(/Concession \(申請特採\)/)).toBeNull();
   expect(screen.getByText(/Reject \(全部退回\)/)).toBeTruthy();
+});
+
+it('多筆樣品（30 筆）渲染與單筆輸入失焦更新不互相覆寫', async () => {
+  await renderInspection('10', true, false, true, { sampleCount: 30, rollCount: 30, materialForm: 'R' });
+  expect(screen.getByRole('textbox', { name: '第 1 筆樣品實測厚度' })).toHaveValue('0.05');
+  expect(screen.getByRole('textbox', { name: '第 30 筆樣品實測厚度' })).toHaveValue('0.05');
+
+  fireEvent.click(screen.getByRole('button', { name: /編輯/ }));
+  const input15 = screen.getByRole('textbox', { name: '第 15 筆樣品實測厚度' });
+  fireEvent.change(input15, { target: { value: '0.06' } });
+  fireEvent.blur(input15);
+
+  expect(input15).toHaveValue('0.06');
+  expect(screen.getByRole('textbox', { name: '第 1 筆樣品實測厚度' })).toHaveValue('0.05');
+  expect(screen.getByRole('textbox', { name: '第 30 筆樣品實測厚度' })).toHaveValue('0.05');
+
+  fireEvent.click(screen.getByRole('button', { name: /儲存/ }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+  const draftBody = api.post.mock.calls[0][0].body;
+  expect(draftBody.rolls).toHaveLength(30);
+  expect(draftBody.rolls[14].measuredSampleThicknessMm).toBe(0.06);
+  expect(draftBody.rolls[0].measuredSampleThicknessMm).toBe(0.05);
+  expect(draftBody.rolls[29].measuredSampleThicknessMm).toBe(0.05);
 });

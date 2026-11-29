@@ -23,8 +23,12 @@ export function useFileDownload() {
     setIsDownloading(true);
     // Use an Ant Design global message to indicate processing
     const hideLoading = message.loading('檔案產生中，請稍候...', 0);
+    let previewWindow: Window | null = null;
 
     try {
+      // Reserve synchronously within the initiating user gesture to avoid popup blocking.
+      previewWindow = openInNewTab ? window.open('about:blank', '_blank') : null;
+      if (previewWindow) previewWindow.opener = null;
       const response = await apiFunction();
       
       // Ensure we extract the Blob correctly based on Axios/Hey-API structure
@@ -43,7 +47,18 @@ export function useFileDownload() {
       const url = window.URL.createObjectURL(blob);
 
       if (openInNewTab) {
-        window.open(url, '_blank');
+        if (previewWindow) {
+          previewWindow.location.replace(url);
+        } else {
+          // Popup blocked: preserve access to the generated PDF through a direct download.
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
         message.success(successMessage || '檔案已於新分頁開啟');
       } else {
         const link = document.createElement('a');
@@ -52,10 +67,11 @@ export function useFileDownload() {
         document.body.appendChild(link);
         link.click();
         link.parentNode?.removeChild(link);
-        window.URL.revokeObjectURL(url);
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
         message.success(successMessage || '檔案下載完成');
       }
     } catch (error) {
+      previewWindow?.close();
       logger.error('file.download.failed');
       modal.error({
         title: '檔案下載失敗',

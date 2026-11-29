@@ -1,4 +1,4 @@
-import { theme } from 'antd';
+import { useEffect, useRef } from 'react';
 import Table from './ErpTable';
 import type { TableProps } from 'antd';
 
@@ -21,9 +21,15 @@ export default function StandardErpTable<RecordType extends object>({
   rowClassName,
   ...restProps
 }: StandardErpTableProps<RecordType>) {
-  const { token } = theme.useToken();
-  
-  // 統一封裝分頁行為，自動帶入 showSizeChanger 與 showTotal 格式，維持全系統一致性
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroller = rootRef.current?.querySelector<HTMLElement>('.ant-table-content, .ant-table-body');
+    if (!scroller) return;
+    scroller.tabIndex = 0;
+    scroller.setAttribute('role', 'region');
+    scroller.setAttribute('aria-label', '表格內容；使用左右方向鍵水平捲動');
+  }, [columns, restProps.dataSource]);
+
   const unifiedPagination = restProps.pagination !== false && restProps.pagination !== undefined ? {
     current: restProps.pagination?.current,
     pageSize: restProps.pagination?.pageSize,
@@ -34,26 +40,10 @@ export default function StandardErpTable<RecordType extends object>({
   } : false;
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div ref={rootRef} className="standard-erp-table-root" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {/* 注入 ERP Table 捲軸與選取高亮的 CSS 設定，避免因外部 flex 排版而高度塌陷 */}
-      <style>{`
-        .ant-table-wrapper { height: 100%; display: flex; flex-direction: column; }
-        .ant-spin-nested-loading { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .ant-spin { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .ant-spin-container { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .ant-table { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .ant-table-container { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .ant-table-content, .ant-table-body { flex: 1; overflow-x: auto !important; overflow-y: auto !important; max-height: none !important; }
-        .ant-table-pagination { margin-top: auto !important; margin-bottom: 0 !important; padding: 12px 0 4px 0 !important; }
-        .ant-table-thead > tr > th { text-align: center !important; }
-        .ant-table-column-title { min-width: 0; }
-        .ant-table-column-sorters { min-width: 0; }
-        .ant-table-cell[style*="text-align: right"], .text-right, .tabular-nums { font-variant-numeric: tabular-nums; }
-        .selected-table-row > td { background-color: ${token.controlItemBgActive} !important; }
-        .deleting-row-highlight > td { background-color: ${token.colorErrorBg} !important; opacity: 0.6; }
-      `}</style>
-      
       <Table<RecordType>
+        className="standard-erp-table"
         bordered
         tableLayout="fixed"
         scroll={{ x: 'max-content', ...restProps.scroll }}

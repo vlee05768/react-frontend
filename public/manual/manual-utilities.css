@@ -1,0 +1,8 @@
+/* Local Tailwind v2-compatible utility subset used by the static manual. */
+.block{display:block}.m-0{margin:0}.mb-4{margin-bottom:1rem}.p-0{padding:0}
+.text-xs{font-size:.75rem;line-height:1rem}.text-sm{font-size:.875rem;line-height:1.25rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-\[10px\]{font-size:10px;line-height:1.5}
+.font-semibold{font-weight:600}.font-bold{font-weight:700}.font-black{font-weight:900}.uppercase{text-transform:uppercase}.tracking-wider{letter-spacing:.05em}
+.transition-opacity{transition:opacity .15s ease-in-out}.hover\:opacity-80:hover{opacity:.8}
+.text-gray-400{color:#9ca3af}.text-gray-500{color:#6b7280}
+.nav-link{display:block;padding:.5rem .75rem;border-radius:.375rem;color:var(--nav-link-color);transition:all .2s;margin-bottom:.25rem;text-decoration:none;cursor:pointer}
+.nav-link.font-semibold{font-weight:600}.nav-link.text-\[13px\]{font-size:13px;line-height:1.5}.nav-link.text-xs{font-size:.75rem;line-height:1rem}.nav-link.pl-5{padding-left:1.25rem}.mt-3{margin-top:.75rem}.pl-2{padding-left:.5rem}

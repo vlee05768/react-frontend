@@ -404,7 +404,7 @@ export default function MainLayout() {
 
     const items: any[] = [
       {
-        title: <span className="cursor-pointer" onClick={() => navigate(ROUTES.HOME)}><HomeOutlined /></span>,
+        title: <Button type="text" aria-label="首頁" icon={<HomeOutlined />} onClick={() => navigate(ROUTES.HOME)} />,
       }
     ];
 
@@ -501,15 +501,18 @@ export default function MainLayout() {
           <div className={`h-16 flex items-center ${collapsed ? 'justify-center' : 'justify-between'} border-b ${mode === 'dark' ? 'border-[#303030]' : 'border-gray-200'} overflow-hidden px-4 flex-shrink-0`}>
             {!collapsed ? (
               <>
-                <div 
-                  className="flex items-center cursor-pointer transition-opacity hover:opacity-80"
-                  onClick={() => navigate("/")}
+                <button
+                  type="button"
+                  className="flex items-center cursor-pointer transition-opacity hover:opacity-80 border-0 bg-transparent p-0"
+                  onClick={() => navigate(ROUTES.HOME)}
+                  aria-label="返回首頁"
                   title="回到首頁"
                 >
                   <img src={getLogoUrl(mode)} alt="Logo" className="h-8 w-auto flex-shrink-0 object-contain filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.15)]" />
-                </div>
+                </button>
                 <Button
                   type="text"
+                  aria-label="收合側邊選單"
                   icon={<MenuFoldOutlined />}
                   onClick={() => setCollapsed(true)}
                   className={mode === 'dark' ? 'text-gray-400 hover:text-white' : 'text-gray-600 hover:text-black'}
@@ -519,6 +522,7 @@ export default function MainLayout() {
             ) : (
               <Button
                 type="text"
+                aria-label="展開側邊選單"
                 icon={<MenuUnfoldOutlined />}
                 onClick={() => setCollapsed(false)}
                 className={mode === 'dark' ? 'text-gray-400 hover:text-white' : 'text-gray-600 hover:text-black'}
@@ -538,7 +542,7 @@ export default function MainLayout() {
               style={{ borderRight: 0 }}
             />
           </div>
-          <div className={`p-4 text-center text-xs flex-shrink-0 transition-all duration-300 ${collapsed ? 'opacity-0 pointer-events-none h-0 p-0 overflow-hidden border-t-0' : 'opacity-100'} ${mode === 'dark' ? 'text-gray-500 border-t border-[#303030] bg-[#141414]' : 'text-gray-400 border-t border-gray-200 bg-[#ffffff]'}`}>
+          <div className={`p-4 text-center text-xs flex-shrink-0 transition-all duration-300 ${collapsed ? 'opacity-0 pointer-events-none h-0 p-0 overflow-hidden border-t-0' : 'opacity-100'} ${mode === 'dark' ? 'text-gray-300 border-t border-[#303030] bg-[#141414]' : 'text-gray-700 border-t border-gray-200 bg-[#ffffff]'}`}>
             <div className="flex flex-col space-y-1.5">
               <div className="font-bold tracking-wider mb-0.5 truncate text-sm select-none" style={{ color: mode === 'dark' ? '#bfbfbf' : '#434343' }} title={companyName}>
                 {companyName}
@@ -553,9 +557,30 @@ export default function MainLayout() {
         {/* 調整寬度把手 */}
         {!collapsed && (
           <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="調整側邊選單寬度；使用左右方向鍵調整，Home 最窄，End 最寬"
+            aria-valuemin={180}
+            aria-valuemax={450}
+            aria-valuenow={siderWidth}
+            tabIndex={0}
             onMouseDown={handleMouseDown}
-            className={`absolute top-0 right-0 w-[4px] h-full cursor-col-resize hover:bg-blue-500/50 active:bg-blue-600 transition-colors z-50`}
-            title="拖曳以調整寬度"
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault();
+                setSiderWidth((width) => Math.max(180, Math.min(450, width + (event.key === 'ArrowRight' ? 10 : -10))));
+              } else if (event.key === 'Home') {
+                event.preventDefault();
+                setSiderWidth(180);
+              } else if (event.key === 'End') {
+                event.preventDefault();
+                setSiderWidth(450);
+              } else if (event.key === 'Escape') {
+                setCollapsed(true);
+              }
+            }}
+            className="absolute top-0 right-0 w-[8px] h-full cursor-col-resize hover:bg-blue-500/50 active:bg-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 z-50"
+            title="拖曳或使用鍵盤調整寬度；Escape 收合"
           />
         )}
       </Sider>
@@ -575,6 +600,7 @@ export default function MainLayout() {
             )}
             <Button 
               type="text" 
+              aria-label={mode === 'dark' ? '切換至亮色模式' : '切換至暗色模式'}
               icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />} 
               onClick={toggleTheme}
               className={`${mode === 'dark' ? 'text-white hover:text-yellow-400' : 'text-gray-800 hover:text-blue-500'}`}
@@ -586,7 +612,7 @@ export default function MainLayout() {
             </Dropdown>
           </div>
         </Header>
-        <Content className="overflow-hidden flex flex-col relative">
+        <Content className="overflow-auto flex flex-col relative">
           {checkRoutePermission() ? (
             <Outlet />
           ) : (

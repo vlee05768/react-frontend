@@ -1,7 +1,25 @@
-// @ts-nocheck
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { markNewBlankSample, canRemoveBlankSamples, updateSampleGroupLot } from "./iqcSamplingGuard";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import type {
+  IqcDetailViewModel,
+  IqcInspectionItemViewModel,
+  IqcLotGroupRow,
+  IqcOverallResult,
+  IqcSampleRow,
+} from "./iqcDrawerTypes";
+import { markNewBlankSample } from "./iqcSamplingGuard";
 import { validateGroupSubmission } from "./iqcGroupSubmissionGuard";
+import {
+  createRollSamples as createRollSamplesHelper,
+  currentAppearanceFor as currentAppearanceForHelper,
+  normalizeAppearance,
+  positiveMeasurement,
+  recalculateRollLengthForRoll as recalculateRollLengthForRollHelper,
+  resolveSampleGroups as resolveSampleGroupsHelper,
+  serializeSample as serializeSampleHelper,
+} from "./iqcSampleDataHelpers";
+import { buildIqcGroupColumns, type EditingLotRollsRefValue } from "./iqcGroupColumns";
+import { buildIqcSampleColumns } from "./iqcSampleColumns";
+import { IqcDispositionModals, type IqcDispositionAction } from "./IqcDispositionModals";
 import { parseProductionQuantity } from "./productionQuantity";
 import { isProductionPostingPaused } from "./productionPostingPolicy";
 import { allocateSheetGroupQuantities } from "./iqcSheetQuantityAllocation";
@@ -9,37 +27,27 @@ import {
   Drawer,
   Card,
   InputNumber,
-  Radio,
-  Select,
   Button,
   Tag,
   Space,
-  Form,
   Input,
   Typography,
   Divider,
   Badge,
   Alert,
-  Row,
-  Col,
   App,
   Spin,
-  Modal,
-  Tooltip,
 } from "antd";
 import Table from '@/components/Table/ErpTable';
 import {
   CheckCircleOutlined,
-  CloseCircleOutlined,
   ExclamationCircleOutlined,
   SaveOutlined,
   WarningOutlined,
-  ArrowRightOutlined,
   FilePdfOutlined,
   AuditOutlined,
   EditOutlined,
   PrinterOutlined,
-  DeleteOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -50,7 +58,6 @@ import {
   getApiV1IqcInspectionByIqcRecordIdPdf,
 } from "@/api/generated";
 import { useFileDownload } from "@/hooks/useFileDownload";
-import { AsyncSelect } from "@/components/Form/AsyncSelect";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { client } from "@/api/generated/client.gen";
 import { getApiMutationErrorMessage } from "@/utils/apiErrorDisplay";
@@ -58,145 +65,10 @@ import { getIqcFormFields } from "./IqcConfig";
 import { DynamicForm } from "@/components/Form/DynamicForm";
 import { ActionBar } from "@/components/common/ActionBar";
 
-const { Title, Text } = Typography;
-
-const positiveMeasurement = (value: unknown): number | null => {
-  if (typeof value !== "number" && typeof value !== "string") return null;
-  if (typeof value === "string" && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-};
-const normalizeAppearance = (value: unknown): "Pass" | "NG" | null => {
-  if (value == null || value === "") return null;
-  return value === "Pass" || value === "正常" ? "Pass" : "NG";
-};
-
-
-interface MeasuredInputProps {
-  rollNo: string;
-  itemCode: string;
-  initialValue: string | null;
-  isReadOnly: boolean;
-  onChange: (rollNo: string, itemCode: string, value: string) => void;
-  isText?: boolean;
-}
-
-const MeasuredInput = React.memo(
-  ({
-    rollNo,
-    itemCode,
-    initialValue,
-    isReadOnly,
-    onChange,
-    isText,
-  }: MeasuredInputProps) => {
-    const [val, setVal] = useState(initialValue || "");
-
-    useEffect(() => {
-      setVal(initialValue || "");
-    }, [initialValue]);
-
-    const handleBlur = () => {
-      if (val !== (initialValue || "")) {
-        onChange(rollNo, itemCode, val);
-      }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        e.currentTarget.blur();
-      }
-    };
-
-    return (
-      <Input
-        id={`iqc_input_${rollNo}_${itemCode}`}
-        placeholder="實測值"
-        size="small"
-        value={val}
-        disabled={isReadOnly}
-        className={`${isText ? "w-full min-w-[180px] text-left px-2" : "w-32 text-left pl-2"} focus:ring-2 focus:ring-blue-400 focus:outline-none rounded`}
-        onFocus={(e) => e.target.select()}
-        onChange={(e) => setVal(e.target.value)}
-        onBlur={handleBlur}
-        onKeyDown={handleKeyDown}
-      />
-    );
-  },
-);
-MeasuredInput.displayName = "MeasuredInput";
-
-
+const { Text } = Typography;
 
 // A pure helper function to distribute sample count to lots proportionally
-const distributeSamplesHelper = (lots: any[], size: number): string[] => {
-  if (lots.length === 0) return [];
-  const validLots = lots.filter(l => l.supplierLotNo?.trim());
-  if (validLots.length === 0) return Array(size).fill("");
-
-  if (size < validLots.length) {
-    const sorted = [...validLots].sort((a, b) => b.qty - a.qty);
-    return Array.from({ length: size }).map((_, i) => sorted[i % sorted.length].supplierLotNo);
-  }
-
-  const assignments = new Map<string, number>();
-  validLots.forEach(l => assignments.set(l.supplierLotNo, 1));
-  let remaining = size - validLots.length;
-
-  if (remaining > 0) {
-    const totalQty = validLots.reduce((sum, l) => sum + l.qty, 0);
-    if (totalQty > 0) {
-      const exactShares = validLots.map(l => ({
-        supplierLotNo: l.supplierLotNo,
-        share: (l.qty / totalQty) * remaining
-      }));
-
-      exactShares.forEach(es => {
-        const integerPart = Math.floor(es.share);
-        assignments.set(es.supplierLotNo, assignments.get(es.supplierLotNo)! + integerPart);
-        remaining -= integerPart;
-      });
-
-      if (remaining > 0) {
-        exactShares.sort((a, b) => (b.share % 1) - (a.share % 1));
-        for (let i = 0; i < remaining; i++) {
-          const lotNo = exactShares[i].supplierLotNo;
-          assignments.set(lotNo, assignments.get(lotNo)! + 1);
-        }
-      }
-    }
-  }
-
-  const result: string[] = [];
-  validLots.forEach(l => {
-    const count = assignments.get(l.supplierLotNo) || 0;
-    for (let i = 0; i < count; i++) {
-      result.push(l.supplierLotNo);
-    }
-  });
-  return result;
-};
-
 // Helper to distribute total sample size to lots proportionally and return the updated lots
-const distributeSampleSizeToLotsHelper = (totalSize: number, currentLots: any[]) => {
-  const validLots = currentLots.filter(l => l.supplierLotNo?.trim());
-  if (validLots.length === 0) {
-    return currentLots.map(l => ({ ...l, sampleQty: totalSize }));
-  }
-
-  const lotDistribution = distributeSamplesHelper(validLots, totalSize);
-  const lotCounts = new Map<string, number>();
-  lotDistribution.forEach(lotNo => {
-    lotCounts.set(lotNo, (lotCounts.get(lotNo) || 0) + 1);
-  });
-
-  return currentLots.map(l => ({
-    ...l,
-    sampleQty: lotCounts.get((l.supplierLotNo || "").trim().toUpperCase()) || 0
-  }));
-};
-
-
 interface IqcDrawerProps {
   iqcRecordId: string | null;
   open: boolean;
@@ -208,17 +80,14 @@ export default function IqcDrawer({
   iqcRecordId,
   open,
   onClose,
-  onSuccess,
 }: IqcDrawerProps) {
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const { user, hasPermission } = useAuthStore();
   const canReviewConcession = hasPermission?.("Purchase.IqcInspections.ConcessionReview") ?? false;
   const canCancelConfirm = hasPermission?.("Purchase.IqcInspections.CancelConfirm") ?? false;
-  const [rolls, setRolls] = useState<any[]>([]);
-  const [overallResult, setOverallResult] = useState<
-    "AllPass" | "Concession" | "Reject" | "Partial"
-  >("AllPass");
+  const [rolls, setRolls] = useState<IqcSampleRow[]>([]);
+  const [overallResult, setOverallResult] = useState<IqcOverallResult>("AllPass");
   const [productionGoodQuantity, setProductionGoodQuantity] = useState<string | null>(null);
   const [productionDefectQuantity, setProductionDefectQuantity] = useState<string | null>(null);
   const [inspectorId, setInspectorId] = useState("");
@@ -229,9 +98,9 @@ export default function IqcDrawer({
   const [headerSupplierLot, setHeaderSupplierLot] = useState<string>("");
   const [sampleSize, setSampleSize] = useState<number>(1); // 💡 自訂抽樣數量 SampleSize
   const [isEditing, setIsEditing] = useState<boolean>(false);
-  const [sheetLots, setSheetLots] = useState<any[]>([]);
+  const [sheetLots, setSheetLots] = useState<IqcLotGroupRow[]>([]);
   // Capture group membership before editing: intermediate lot strings can match another group.
-  const editingLotRolls = useRef<{ id: string; rollNos: Set<string> } | null>(null);
+  const editingLotRolls = useRef<EditingLotRollsRefValue | null>(null);
 
   // 💡 UX控制彈窗狀態
   const [isDecisionModalOpen, setIsDecisionModalOpen] = useState(false);
@@ -299,6 +168,50 @@ export default function IqcDrawer({
   );
 
   const [localStatus, setLocalStatus] = useState<string | null>(null);
+  const focusValidationTarget = (messageText: string) => {
+    requestAnimationFrame(() => {
+      const sampleMatch = messageText.match(/第\s*(\d+)\s*(?:卷|包\/片)/);
+      let target: HTMLElement | null = null;
+      if (sampleMatch) {
+        const sample = displayedRolls.find((roll) => roll.seq === Number(sampleMatch[1]));
+        const row = sample ? document.querySelector<HTMLElement>(`tr[data-row-key="${CSS.escape(sample.rollNo)}"]`) : null;
+        target = row?.querySelector<HTMLElement>(
+          messageText.includes("表面外觀") ? '[aria-label$="表面外觀"]' :
+          messageText.includes("判定") ? '[aria-label$="樣品判定"]' :
+          messageText.includes("異常原因") ? '[aria-label$="異常原因"]' :
+          messageText.includes("實測外徑") ? '[aria-label$="實測外徑"]' :
+          messageText.includes("內管芯外徑") ? '[aria-label$="實測內管芯外徑"]' :
+          messageText.includes("厚度") ? '[aria-label$="實測厚度"]' :
+          messageText.includes("寬度") ? '[aria-label$="實測寬度"]' :
+          messageText.includes("內管芯") ? '[aria-label$="實測內管芯外徑"]' :
+          messageText.includes("外徑") ? '[aria-label$="實測外徑"]' :
+          messageText.includes("長度") ? '[aria-label$="實測長度"]' :
+          '[tabindex="0"], input:not(:disabled), button:not(:disabled)'
+        ) ?? null;
+      }
+      const groupMatch = messageText.match(/第\s*(\d+)\s*組/);
+      if (!target && groupMatch) {
+        const group = sheetLots[Number(groupMatch[1]) - 1];
+        const row = group ? document.querySelector<HTMLElement>(`tr[data-row-key="${CSS.escape(group.id)}"]`) : null;
+        target = row?.querySelector<HTMLElement>(
+          messageText.includes("抽樣") ? '[aria-label$="組抽樣數"]' : '[aria-label$="組到貨數量"]'
+        ) ?? null;
+      }
+      if (!target && messageText.includes("品檢人員")) {
+        const field = [...document.querySelectorAll<HTMLElement>(".ant-form-item")]
+          .find((item) => item.textContent?.includes("品檢人員工代碼"));
+        target = field?.querySelector<HTMLElement>("input, [role='combobox'], button") ?? null;
+      }
+      if (!target && messageText.includes("儲位")) {
+        const field = [...document.querySelectorAll<HTMLElement>(".ant-form-item")]
+          .find((item) => item.textContent?.includes("入庫儲位"));
+        target = field?.querySelector<HTMLElement>("input, [role='combobox'], button") ?? null;
+      }
+      if (!target) return;
+      target.scrollIntoView?.({ behavior: "smooth", block: "center", inline: "nearest" });
+      target.focus({ preventScroll: true });
+    });
+  };
 
   // 1. 取得品檢單詳情
   const {
@@ -317,10 +230,7 @@ export default function IqcDrawer({
   });
 
   // 生產來源的標準只信任製令保存的快照，不採用其他欄位的推測值。
-  const rawDetail = response?.data?.data as (NonNullable<typeof response>['data']['data'] & {
-    semiFinishedInspectionSpec?: { materialForm: "R" | "S" | null; standardThicknessMm: number | null; standardWidthMm: number | null; standardLength: number | null; items: Array<{ itemCode: string; itemName: string; specification: string; standardValue: number | null; tolerance: number | null; unit: string | null }> } | null;
-    productionTotalQuantity?: number | null; productionGoodQuantity?: number | null; productionDefectQuantity?: number | null; productionQuantityUnit?: "m" | "PCS" | null;
-  }) | undefined;
+  const rawDetail = response?.data?.data as IqcDetailViewModel | undefined;
   const detail = useMemo(() => rawDetail?.inspectionType === "Production"
     ? { ...rawDetail, standardThickness: rawDetail.semiFinishedInspectionSpec?.standardThicknessMm ?? undefined, standardWidth: rawDetail.semiFinishedInspectionSpec?.standardWidthMm ?? undefined, standardLength: rawDetail.semiFinishedInspectionSpec?.standardLength ?? undefined }
     : rawDetail, [rawDetail]);
@@ -338,44 +248,17 @@ export default function IqcDrawer({
   // ==========================================
   // 💡 捲料物理長度即時逆算公式與狀態連動 (Caliper Length Calculation Helpers)
   // ==========================================
-  const calculateRollLength = useCallback((DoInput: any, DiInput: any, tInput: any): number => {
-    // 💡 剛性防呆：強制轉為 Number，防範 JavaScript "120.0" <= "86.0" 進行 Alphabetical 字母比較導致恆為 True 的惡性 Bug！
-    const Do = Number(DoInput);
-    const Di = Number(DiInput);
-    const t = Number(tInput);
-
-    if (positiveMeasurement(DoInput) == null || positiveMeasurement(DiInput) == null || positiveMeasurement(tInput) == null) return 0;
-    if (Do <= Di || t <= 0) return 0;
-    const length = (Math.PI * (Math.pow(Do, 2) - Math.pow(Di, 2))) / (4000 * t);
-    return Number.isFinite(length) ? Math.round(length * 10) / 10 : 0; // 四捨五入到小數點第一位，與 UI 規格 100% 物理對齊
-  }, []);
-
-  const recalculateRollLengthForRoll = useCallback((r: any, _standardThickness?: number, preserveExisting = false) => {
-    if (!isRollMaterial) return r;
-
-    const Do = Number(r.measuredOuterDiaMm);
-
-    const Di = Number(r.measuredCoreDiaMm ?? r.inspectionItems?.find((i: any) => i.itemCode === "core_dia")?.measuredValue);
-    const t = positiveMeasurement(_standardThickness ?? detail?.standardThickness);
-
-    const calculatedMeters = calculateRollLength(Do, Di, t);
-    if (!calculatedMeters) return preserveExisting ? r : { ...r, measuredLengthMm: null, lengthMm: null, inspectionItems: r.inspectionItems.map((i: any) => i.itemCode === "length" ? { ...i, measuredValue: "" } : i) };
-
-    // 同步更新 rolls 狀態中的實測長度 (length) 欄位
-    const updatedItems = r.inspectionItems.map((i: any) => {
-      if (i.itemCode === "length") {
-        return { ...i, measuredValue: String(calculatedMeters) };
-      }
-      return i;
-    });
-
-    return { 
-      ...r, 
-      inspectionItems: updatedItems,
-      measuredLengthMm: calculatedMeters, // 💡 剛性同步：將逆算出的長度（公尺）直接同步更新到最上端屬性
-      lengthMm: calculatedMeters,         // 💡 同步長度屬性，保障儲存與 IQC 過帳正常
-    };
-  }, [isRollMaterial, calculateRollLength, detail?.standardThickness]);
+  const recalculateRollLengthForRoll = useCallback(
+    (sample: IqcSampleRow, _standardThickness?: number | null, preserveExisting = false) =>
+      recalculateRollLengthForRollHelper({
+        sample,
+        isRollMaterial,
+        standardThickness: _standardThickness ?? detail?.standardThickness,
+        preserveExisting,
+        positiveMeasurement,
+      }),
+    [isRollMaterial, detail?.standardThickness],
+  );
 
   const sampleCount = isReadOnlyPermanent
     ? detail?.sampleSize || rolls.length
@@ -396,17 +279,22 @@ export default function IqcDrawer({
       // Only a completely blank inspection creates a new group and its own sample.
       // Existing groups or samples are never matched by lot number or position.
       const blankInspection = detail.rolls.length === 0 && !(detail.groups?.length);
-      const sourceRolls = blankInspection ? [{
-        seq: 1, rollNo: `${detail.lotNo}-${isRollMaterial ? "R" : "S"}01`,
-        supplierLotNo: "", isOk: null, inspectionItems: [],
-        actualQtyAux: isRollMaterial ? detail.standardLength : 0,
-      }] : detail.rolls;
+      const sourceRolls: IqcSampleRow[] = blankInspection
+        ? [{
+            seq: 1,
+            rollNo: `${detail.lotNo}-${isRollMaterial ? "R" : "S"}01`,
+            supplierLotNo: "",
+            isOk: null,
+            inspectionItems: [],
+            actualQtyAux: isRollMaterial ? detail.standardLength : 0,
+          }]
+        : (detail.rolls as IqcSampleRow[]);
 
       // 💡 優先從資料庫已存的 groups 中讀取原廠批號數量分配 (sheetLots)；若無則由 sourceRolls 還原
-      const initialLots: any[] = [];
+      const initialLots: IqcLotGroupRow[] = [];
 
       if (detail.groups && detail.groups.length > 0) {
-        detail.groups.forEach((g: any, index: number) => {
+        detail.groups.forEach((g, index: number) => {
           initialLots.push({
             id: g.id || `lot-${index + 1}`,
             supplierLotNo: g.supplierLotNo || "",
@@ -415,22 +303,22 @@ export default function IqcDrawer({
           });
         });
       } else if (sourceRolls && sourceRolls.length > 0) {
-        const lotSampleMap = new Map();
+        const lotSampleMap = new Map<string, number>();
 
-        sourceRolls.forEach((r: any) => {
+        sourceRolls.forEach((r) => {
           const lotNo = (r.supplierLotNo || "").trim().toUpperCase() || "NO-LOT";
           lotSampleMap.set(lotNo, (lotSampleMap.get(lotNo) || 0) + 1);
         });
 
         let idx = 1;
         lotSampleMap.forEach((sampleQty, lotNo) => {
-          const groupRolls = sourceRolls.filter((r: any) =>
+          const groupRolls = sourceRolls.filter((r) =>
             ((r.supplierLotNo || "").trim().toUpperCase() || "NO-LOT") === lotNo
           );
 
           const qty = isRollMaterial 
             ? (detail.rollCount || groupRolls.length)
-            : groupRolls.reduce((sum: number, r: any) => sum + (r.actualQtyAux || 0), 0);
+            : groupRolls.reduce((sum: number, r) => sum + (r.actualQtyAux || 0), 0);
 
           initialLots.push({ 
             id: `lot-${idx++}`, 
@@ -450,23 +338,23 @@ export default function IqcDrawer({
         });
       }
 
-      const effectiveSourceRolls = (isRollMaterial && detail.inspectionStatus === "Pending" && !detail.groups?.length && sourceRolls.every((r: any) => !r.sampleId) && initialLots.length === 1 && sourceRolls.length > (initialLots[0]?.sampleQty ?? 1))
+      const effectiveSourceRolls = (isRollMaterial && detail.inspectionStatus === "Pending" && !detail.groups?.length && sourceRolls.every((r) => !r.sampleId) && initialLots.length === 1 && sourceRolls.length > (initialLots[0]?.sampleQty ?? 1))
         ? sourceRolls.slice(0, initialLots[0].sampleQty)
         : sourceRolls;
 
-      const initialRolls = effectiveSourceRolls.map((r: any) => {
+      const initialRolls = effectiveSourceRolls.map((r): IqcSampleRow => {
         // 💡 實測外徑 (Do) 採用 measuredOuterDiaMm
         const outerDiaVal = r.measuredOuterDiaMm ?? null;
         // 💡 內管芯外徑 (Di) 採用 measuredCoreDiaMm
         const coreDiaVal = r.measuredCoreDiaMm ?? null;
         
         // 💡 確保 inspectionItems 中一定包含 thickness, width, core_dia, length, appearance_desc 等基礎量測項
-        const rawItems = r.inspectionItems || [];
+        const rawItems: IqcInspectionItemViewModel[] = r.inspectionItems || [];
         const requiredCodes = ["thickness", "width", isRollMaterial ? "core_dia" : "length"];
-        const finalItems = [...rawItems];
+        const finalItems: IqcInspectionItemViewModel[] = [...rawItems];
 
         requiredCodes.forEach((code) => {
-          if (!finalItems.some((item: any) => item.itemCode === code)) {
+          if (!finalItems.some((item) => item.itemCode === code)) {
             let valStr = "";
             if (code === "thickness") valStr = String(r.measuredSampleThicknessMm ?? "");
             else if (code === "width") valStr = String(r.measuredWidthMm ?? "");
@@ -484,16 +372,16 @@ export default function IqcDrawer({
         });
 
         // 既存細項的空值必須保留，不能用規格或預設值冒充實測。
-        const mappedItems = finalItems.map((item: any) => ({
+        const mappedItems: IqcInspectionItemViewModel[] = finalItems.map((item) => ({
           ...item,
           measuredValue: item.itemCode === "appearance"
             ? normalizeAppearance(r.appearance ?? item.measuredValue)
             : item.measuredValue,
         }));
-        const currentAppearance = normalizeAppearance(r.appearance ?? mappedItems.find((item: any) => item.itemCode === "appearance")?.measuredValue);
+        const currentAppearance = normalizeAppearance(r.appearance ?? mappedItems.find((item) => item.itemCode === "appearance")?.measuredValue);
 
         const groups = detail.groups || [];
-        const explicitGroups = groups.flatMap((g: any) => (g.samples || []).filter((s: any) => r.sampleId && s.sampleId === r.sampleId).map(() => g));
+        const explicitGroups = groups.flatMap((g) => (g.samples || []).filter((s) => r.sampleId && s.sampleId === r.sampleId).map(() => g));
         const group = explicitGroups.length === 1 ? explicitGroups[0] : undefined;
 
         let groupId: string | undefined;
@@ -578,7 +466,7 @@ export default function IqcDrawer({
       setProductionGoodQuantity(detail.productionGoodQuantity?.toString() ?? null);
       setProductionDefectQuantity(detail.productionDefectQuantity?.toString() ?? null);
 
-      const hasNgRoll = detail.rolls?.some((r: any) => r.isOk === false);
+      const hasNgRoll = detail.rolls?.some((r) => r.isOk === false);
       const isCustReceipt = Boolean(detail.sourceDocNumber?.startsWith("CR") && detail.inspectionType !== "Production");
       const defaultNgDisposition = isCustReceipt ? "Reject" : "Concession";
 
@@ -604,30 +492,21 @@ export default function IqcDrawer({
   }, [resetFormStates]);
 
   // Only an explicit group action may create a roll with known membership.
-  const createRollSamples = (groupId: string, count: number) => {
-    if (!detail || !Number.isSafeInteger(count) || count <= 0) return;
-    setRolls(prev => {
-      const template = prev[0] || { disposition: "Concession", responsibleParty: detail.supplierCode, inspectionItems: [] };
-      const next = [...prev];
-      const used = new Set(prev.map(r => r.rollNo));
-      let seq = Math.max(0, ...prev.map(r => Number.isSafeInteger(r.seq) ? r.seq : 0)) + 1;
-      for (let i = 0; i < count; i++) {
-        let rollNo: string;
-        do { rollNo = `${detail.lotNo}-${isRollMaterial ? "R" : "S"}${String(seq++).padStart(2, "0")}`; } while (used.has(rollNo));
-        used.add(rollNo);
-        next.push(markNewBlankSample({
-          seq: seq - 1, rollNo, _groupId: groupId, _groupAmbiguous: false,
-          actualQtyAux: isRollMaterial ? detail.standardLength : 0, supplierLotNo: sheetLots.find(l => l.id === groupId)?.supplierLotNo || "", isOk: null,
-          measuredCoreDiaMm: null, lengthMm: null, disposition: template.disposition,
-          responsibleParty: template.responsibleParty,
-          inspectionItems: (template.inspectionItems || []).map((item: any) => ({
-            ...item, inspectionItemId: undefined, judgmentChangeReason: undefined, measuredValue: "", isOk: null,
-          })),
-        }));
-      }
-      return next;
-    });
-  };
+  const createRollSamples = useCallback(
+    (groupId: string, count: number) => {
+      if (!detail) return;
+      createRollSamplesHelper({
+        groupId,
+        count,
+        detail,
+        isRollMaterial,
+        sheetLots,
+        markNewBlankSample,
+        setRolls,
+      });
+    },
+    [detail, isRollMaterial, sheetLots],
+  );
 
   // Production 完成過帳的呈現與 handler 共用政策 seam；草稿編輯不受影響，全檢與特採另維持 fail-closed。
   const isProductionDispositionPaused = () =>
@@ -635,10 +514,10 @@ export default function IqcDrawer({
 
   // 僅沿用既有路由檢視權限，不代表後端授權；未知權限一律拒絕。
   // 延遲確認可能保留舊 closure，故送出時讀取 query cache 與 store 的即時值。
-  const getDispositionBlockReason = (action: "complete" | "escalate" | "concession" = "complete") => {
+  const getDispositionBlockReason = (action: IqcDispositionAction = "complete") => {
     const latest = queryClient.getQueryData<typeof response>(["iqc-detail", iqcRecordId])?.data?.data;
     if (!open || !iqcRecordId || !latest ||
-        !["Pending", "FullInspecting"].includes(latest.inspectionStatus) ||
+        !["Pending", "FullInspecting"].includes(latest.inspectionStatus ?? "") ||
         (localStatus && !["Pending", "FullInspecting"].includes(localStatus)) ||
         (action === "escalate" && latest.inspectionStatus !== "Pending")) {
       return "品檢單狀態已變更，目前無法進行此處置，請重新確認。";
@@ -657,13 +536,15 @@ export default function IqcDrawer({
     return null;
   };
 
-  const guardDisposition = (action: "complete" | "escalate" | "concession" = "complete") => {
+  const guardDisposition = (action: IqcDispositionAction = "complete") => {
     const reason = getDispositionBlockReason(action);
     if (!reason) return false;
     message.warning(reason);
     if (!isProductionDispositionPaused()) setIsDecisionModalOpen(false);
     return true;
   };
+
+  type CompleteIqcPayload = NonNullable<Parameters<typeof postApiV1IqcInspectionByIqcRecordIdComplete>[0]['body']>;
 
   // 2. 升級加嚴 100% 全檢之 Mutation
   const escalateMutation = useMutation({
@@ -679,13 +560,13 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) =>
+    onError: (err: unknown) =>
       message.error(getApiMutationErrorMessage(err, "升級全檢失敗")),
   });
 
   // 3. 品檢結案最終過帳之 Mutation
   const completeMutation = useMutation({
-    mutationFn: (payload: any) =>
+    mutationFn: (payload: CompleteIqcPayload) =>
       postApiV1IqcInspectionByIqcRecordIdComplete({
         path: { iqcRecordId: iqcRecordId! },
         body: payload,
@@ -719,7 +600,7 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) =>
+    onError: (err: unknown) =>
       message.error(getApiMutationErrorMessage(err, "過帳失敗，請重試")),
   });
 
@@ -749,7 +630,7 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) =>
+    onError: (err: unknown) =>
       message.error(getApiMutationErrorMessage(err, "核准特採失敗")),
   });
 
@@ -770,13 +651,13 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) =>
+    onError: (err: unknown) =>
       message.error(getApiMutationErrorMessage(err, "拒絕特採失敗")),
   });
 
   // 💡 儲存品檢單草稿之 Mutation
   const saveDraftMutation = useMutation({
-    mutationFn: (payload: any) =>
+    mutationFn: (payload: Record<string, unknown>) =>
       client.post({
         url: `/api/v1/IqcInspection/${iqcRecordId}/draft`,
         body: payload,
@@ -788,7 +669,7 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) =>
+    onError: (err: unknown) =>
       message.error(getApiMutationErrorMessage(err, "儲存草稿失敗，請重試")),
   });
 
@@ -800,51 +681,28 @@ export default function IqcDrawer({
     return true;
   };
 
-  const resolveSampleGroups = (samples: any[], lots: any[]) => {
-    const error = validateGroupSubmission(samples, lots);
-    if (error) {
-      message.error(error);
-      return null;
-    }
-    return samples;
-  };
+  const resolveSampleGroups = (samples: IqcSampleRow[], lots: IqcLotGroupRow[]) =>
+    resolveSampleGroupsHelper({
+      samples,
+      lots,
+      validateGroupSubmission,
+      onError: (errMsg) => message.error(errMsg),
+    });
 
-  const currentAppearanceFor = (sample: any): "Pass" | "NG" | null => normalizeAppearance(
-    sample.appearance ?? sample.inspectionItems?.find((item: any) => item.itemCode === "appearance")?.measuredValue
-  );
+  const currentAppearanceFor = (sample: IqcSampleRow): "Pass" | "NG" | null =>
+    currentAppearanceForHelper(sample, normalizeAppearance);
 
-  const serializeSample = (sample: any, overrides: any = {}) => ({
-    sampleId: sample.sampleId,
-    seq: sample.seq,
-    sampleNo: sample.sampleNo,
-    rollNo: sample.rollNo,
-    actualQtyAux: sample.actualQtyAux,
-    isOk: sample.isOk ?? null,
-    defectReason: sample.isOk === false ? (String(sample.defectReason || "").trim() || null) : null,
-    appearance: currentAppearanceFor(sample),
-    measuredSampleThicknessMm: sample.measuredSampleThicknessMm ?? null,
-    measuredWidthMm: sample.measuredWidthMm ?? null,
-    measuredCoreDiaMm: isRollMaterial ? (sample.measuredCoreDiaMm ?? null) : null,
-    measuredOuterDiaMm: isRollMaterial ? (sample.measuredOuterDiaMm ?? null) : null,
-    measuredLengthMm: sample.measuredLengthMm ?? null,
-    lengthMm: sample.lengthMm ?? null,
-    disposition: sample.isOk === false ? (sample.disposition || "Concession") : undefined,
-    responsibleParty: sample.isOk === false ? (sample.responsibleParty || detail?.supplierCode) : undefined,
-    supplierLotNo: sample.supplierLotNo,
-    inspectionItems: (sample.inspectionItems || [])
-      .filter((item: any) => item.itemCode !== "appearance_desc")
-      .map((item: any) => ({
-        inspectionItemId: item.inspectionItemId,
-        itemCode: item.itemCode,
-        itemName: item.itemName,
-        specification: item.specification,
-        measuredValue: item.itemCode === "appearance" ? (currentAppearanceFor(sample) || "") : (item.measuredValue || ""),
-        isOk: null,
-      })),
-    ...overrides,
-  });
+  const serializeSample = (sample: IqcSampleRow, overrides: Partial<IqcSampleRow> = {}) =>
+    serializeSampleHelper({
+      sample,
+      overrides,
+      isRollMaterial,
+      supplierCode: detail?.supplierCode,
+      currentAppearanceFor,
+    });
 
   const handleSaveDraft = () => {
+    if (!detail) return;
     if (!validateRevisionAndReasons()) return;
     if (!resolveSampleGroups(rolls, sheetLots)) return;
     // 草稿允許自由調整抽樣數；縮減時仍由各分組的穩定身分與尾端安全移除規則保護。
@@ -892,14 +750,14 @@ export default function IqcDrawer({
     if (!resolvedRolls) return;
     const groupsPayload = tempSheetLots.map((lot, idx) => {
       const cleanLotNo = (lot.supplierLotNo || "").trim().toUpperCase();
-      const lotRolls = resolvedRolls.filter((r: any) => r._groupId === lot.id);
+      const lotRolls = resolvedRolls.filter((r) => r._groupId === lot.id);
 
       return {
         groupSeq: idx + 1,
         supplierLotNo: cleanLotNo,
         allocatedQty: Number(lot.qty) || 0,
         sampleQty: Number(lot.sampleQty) || 0,
-        samples: lotRolls.map((r: any, rIdx: number) => serializeSample(r, {
+        samples: lotRolls.map((r, rIdx: number) => serializeSample(r, {
           seq: rIdx + 1,
           sampleNo: r.sampleNo || String(rIdx + 1).padStart(2, "0"),
           rollNo: r.rollNo || `S-${String(rIdx + 1).padStart(2, "0")}`,
@@ -918,7 +776,7 @@ export default function IqcDrawer({
         ...(productionGoodQuantity !== (detail.productionGoodQuantity?.toString() ?? null) ? { productionGoodQuantity: productionGoodQuantity === null ? null : parseProductionQuantity(productionGoodQuantity, detail.productionQuantityUnit) } : {}),
         ...(productionDefectQuantity !== (detail.productionDefectQuantity?.toString() ?? null) ? { productionDefectQuantity: productionDefectQuantity === null ? null : parseProductionQuantity(productionDefectQuantity, detail.productionQuantityUnit) } : {}),
       } : { standardLength: standardLength || null }),
-      rolls: balancedRolls.map((r: any) => serializeSample(r)),
+      rolls: balancedRolls.map((r) => serializeSample(r)),
       groups: groupsPayload, // 💡 補上缺失的品檢分群列表，完美儲存 Step 1 的所有修改！
     };
 
@@ -932,9 +790,9 @@ export default function IqcDrawer({
       setRolls((prevRolls) =>
         prevRolls.map((r) => {
           if (r.rollNo === rollNo) {
-            const exists = r.inspectionItems.some((i: any) => i.itemCode === itemCode);
+            const exists = r.inspectionItems.some((i) => i.itemCode === itemCode);
             const updatedItems = exists
-              ? r.inspectionItems.map((i: any) => {
+              ? r.inspectionItems.map((i) => {
                   if (i.itemCode === itemCode) {
                     return { ...i, measuredValue: value };
                   }
@@ -952,7 +810,7 @@ export default function IqcDrawer({
                 ];
 
             // 💡 同步更新最上端實體屬性，確保 DTO/API 儲存與物理卷卡建立之屬性 100% 正確
-            const extraUpdates: any = {};
+            const extraUpdates: Partial<IqcSampleRow> = {};
             if (itemCode === "appearance") {
               extraUpdates.appearance = normalizeAppearance(value);
             } else if (itemCode === "core_dia") {
@@ -1011,29 +869,6 @@ export default function IqcDrawer({
     [isReadOnly, detail?.supplierCode, detail?.sourceDocNumber, detail?.inspectionType],
   );
 
-  const handleSupplierLotNoChange = useCallback(
-    (rollNo: string, val: string) => {
-      if (isReadOnly) return;
-      // 💡 僅存大寫英數字及符號，禁中文；輸入小寫自動轉大寫
-      const cleanVal = val.replace(/[\u4e00-\u9fa5]/g, "").toUpperCase();
-      setRolls((prevRolls) =>
-        prevRolls.map((r) => (r.rollNo === rollNo ? { ...r, supplierLotNo: cleanVal } : r))
-      );
-    },
-    [isReadOnly],
-  );
-
-  const handleActualQtyAuxChange = useCallback(
-    (rollNo: string, val: number) => {
-      if (isReadOnly) return;
-      setRolls((prevRolls) =>
-        prevRolls.map((r) => (r.rollNo === rollNo ? { ...r, actualQtyAux: val } : r))
-      );
-    },
-    [isReadOnly],
-  );
-
-
 
   // 3.5 重置為待檢驗狀態之 Mutation (真正呼叫後端 API 進行資料庫清空重置)
   const resetMutation = useMutation({
@@ -1048,7 +883,7 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) =>
+    onError: (err: unknown) =>
       message.error(getApiMutationErrorMessage(err, "重置待檢驗失敗")),
   });
 
@@ -1084,7 +919,7 @@ export default function IqcDrawer({
       queryClient.invalidateQueries({ queryKey: ["iqc-inspections"] });
       refetch();
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
       const errMsg = getApiMutationErrorMessage(err, "取消過帳失敗");
       modal.error({
         title: "撤銷過帳失敗 (ERP 剛性業務鎖定)",
@@ -1271,19 +1106,23 @@ export default function IqcDrawer({
   const displayedRolls = rolls;
 
   const validateIqcFields = (): boolean => {
-    if (!inspectorId) {
-      message.warning("請輸入品檢人員員工工號");
+    const rejectValidation = (text: string): false => {
+      message.warning(text);
+      setIsEditing(true);
+      focusValidationTarget(text);
       return false;
+    };
+    if (!detail) return rejectValidation("品檢資料尚未載入，請重新確認。");
+    if (!inspectorId) {
+      return rejectValidation("請輸入品檢人員員工工號");
     }
 
     if (!incomingStorageCode) {
-      message.warning("請選擇入庫儲位");
-      return false;
+      return rejectValidation("請選擇入庫儲位");
     }
 
     if (isRollMaterial && !(standardCoreDia != null && standardCoreDia > 0)) {
-      message.warning("卷料完成品檢前必須填寫標準內管芯外徑");
-      return false;
+      return rejectValidation("卷料完成品檢前必須填寫標準內管芯外徑");
     }
 
     // 卷料分組僅依原廠批號檢核；片料以可信群組身分隔離。
@@ -1297,8 +1136,7 @@ export default function IqcDrawer({
         const errorMsg = isRollMaterial
           ? `【第一步防呆】存在重複的原廠批號「${cleanLotNo || "空白"}」！每個卷料分組必須使用唯一批號。`
           : "分組識別碼缺失或重複，請重新載入並確認分組。";
-        message.error(errorMsg);
-        return false;
+        return rejectValidation(errorMsg);
       }
       uniqueKeys.add(uniqueKey);
     }
@@ -1321,8 +1159,7 @@ export default function IqcDrawer({
 
       const appearanceVal = currentAppearanceFor(r);
       if (appearanceVal !== "Pass" && appearanceVal !== "NG") {
-        message.warning(`請選擇 ${nameLabel} 的「表面外觀」`);
-        return false;
+        return rejectValidation(`請選擇 ${nameLabel} 的「表面外觀」`);
       }
       {
         // 每個抽樣實測數據都不可為空且必須大於 0
@@ -1333,24 +1170,20 @@ export default function IqcDrawer({
           r.measuredSampleThicknessMm === undefined ||
           r.measuredSampleThicknessMm === ""
         ) {
-          message.warning(`請輸入 ${nameLabel} 的「實測厚度」`);
-          return false;
+          return rejectValidation(`請輸入 ${nameLabel} 的「實測厚度」`);
         }
-        if (positiveMeasurement(r.measuredSampleThicknessMm) == null || positiveMeasurement(r.inspectionItems?.find((itm: any) => itm.itemCode === "thickness")?.measuredValue) == null) {
-          message.warning(`${nameLabel} 的「實測厚度」必須大於 0`);
-          return false;
+        if (positiveMeasurement(r.measuredSampleThicknessMm) == null || positiveMeasurement(r.inspectionItems?.find((itm) => itm.itemCode === "thickness")?.measuredValue) == null) {
+          return rejectValidation(`${nameLabel} 的「實測厚度」必須大於 0`);
         }
 
         // 2. 實測寬度 (Roll / Sheet 皆有)
-        const widthItem = r.inspectionItems?.find((itm: any) => itm.itemCode === "width");
+        const widthItem = r.inspectionItems?.find((itm) => itm.itemCode === "width");
         const widthVal = widthItem?.measuredValue;
         if (widthVal === null || widthVal === undefined || String(widthVal).trim() === "") {
-          message.warning(`請輸入 ${nameLabel} 的「實測寬度」`);
-          return false;
+          return rejectValidation(`請輸入 ${nameLabel} 的「實測寬度」`);
         }
         if (positiveMeasurement(widthVal) == null) {
-          message.warning(`${nameLabel} 的「實測寬度」必須大於 0`);
-          return false;
+          return rejectValidation(`${nameLabel} 的「實測寬度」必須大於 0`);
         }
 
         if (isRollMaterial) {
@@ -1358,14 +1191,12 @@ export default function IqcDrawer({
           if (
             r.actualQtyAux === null ||
             r.actualQtyAux === undefined ||
-            r.actualQtyAux === ""
+            String(r.actualQtyAux).trim() === ""
           ) {
-            message.warning(`請輸入 ${nameLabel} 的「實測數量」`);
-            return false;
+            return rejectValidation(`請輸入 ${nameLabel} 的「實測數量」`);
           }
           if (positiveMeasurement(r.actualQtyAux) == null) {
-            message.warning(`${nameLabel} 的「實測數量」必須大於 0`);
-            return false;
+            return rejectValidation(`${nameLabel} 的「實測數量」必須大於 0`);
           }
 
           // 4. 內管芯外徑 (Roll 專屬)
@@ -1374,12 +1205,10 @@ export default function IqcDrawer({
             r.measuredCoreDiaMm === undefined ||
             r.measuredCoreDiaMm === ""
           ) {
-            message.warning(`請輸入 ${nameLabel} 的「內管芯外徑」`);
-            return false;
+            return rejectValidation(`請輸入 ${nameLabel} 的「內管芯外徑」`);
           }
           if (positiveMeasurement(r.measuredCoreDiaMm) == null) {
-            message.warning(`${nameLabel} 的「內管芯外徑」必須大於 0`);
-            return false;
+            return rejectValidation(`${nameLabel} 的「內管芯外徑」必須大於 0`);
           }
 
           // 5. 實測外徑 (Roll 專屬)
@@ -1388,28 +1217,23 @@ export default function IqcDrawer({
             r.measuredOuterDiaMm === undefined ||
             r.measuredOuterDiaMm === ""
           ) {
-            message.warning(`請輸入 ${nameLabel} 的「實測外徑」`);
-            return false;
+            return rejectValidation(`請輸入 ${nameLabel} 的「實測外徑」`);
           }
           if (positiveMeasurement(r.measuredOuterDiaMm) == null) {
-            message.warning(`${nameLabel} 的「實測外徑」必須大於 0`);
-            return false;
+            return rejectValidation(`${nameLabel} 的「實測外徑」必須大於 0`);
           }
           if (Number(r.measuredOuterDiaMm) <= Number(r.measuredCoreDiaMm)) {
-            message.warning("實測外徑必須大於內管芯外徑");
-            return false;
+            return rejectValidation(`第 ${r.seq} 卷的實測外徑必須大於內管芯外徑`);
           }
         } else {
           // 6. 實測長度 (Sheet 專屬)
-          const lengthItem = r.inspectionItems?.find((itm: any) => itm.itemCode === "length");
+          const lengthItem = r.inspectionItems?.find((itm) => itm.itemCode === "length");
           const lengthVal = lengthItem?.measuredValue;
           if (lengthVal === null || lengthVal === undefined || String(lengthVal).trim() === "") {
-            message.warning(`請輸入 ${nameLabel} 的「實測長度」`);
-            return false;
+            return rejectValidation(`請輸入 ${nameLabel} 的「實測長度」`);
           }
           if (positiveMeasurement(lengthVal) == null) {
-            message.warning(`${nameLabel} 的「實測長度」必須大於 0`);
-            return false;
+            return rejectValidation(`${nameLabel} 的「實測長度」必須大於 0`);
           }
         }
       }
@@ -1421,23 +1245,17 @@ export default function IqcDrawer({
 
         const measuredVal = item.itemCode === "appearance" ? appearanceVal : item.measuredValue;
         if (measuredVal == null || String(measuredVal).trim() === "") {
-          message.warning(
-            `請填寫 ${nameLabel} 檢驗項目【${item.itemName || item.itemCode}】的「實測值」`,
-          );
-          return false;
+          return rejectValidation(`請填寫 ${nameLabel} 檢驗項目【${item.itemName || item.itemCode}】的「實測值」`);
         }
         if (["thickness", "width", "length", "core_dia"].includes(item.itemCode) && positiveMeasurement(measuredVal) == null) {
-          message.warning(`${nameLabel} 的「${item.itemName || item.itemCode}」必須為有效數字且大於 0`);
-          return false;
+          return rejectValidation(`${nameLabel} 的「${item.itemName || item.itemCode}」必須為有效數字且大於 0`);
         }
       }
       if (r.isOk !== true && r.isOk !== false) {
-        message.warning(`請為 ${nameLabel} 樣品選擇合格或異常判定`);
-        return false;
+        return rejectValidation(`請為 ${nameLabel} 樣品選擇合格或異常判定`);
       }
       if (r.isOk === false && !String(r.defectReason || "").trim()) {
-        message.warning(`請輸入 ${nameLabel} 的「異常原因」`);
-        return false;
+        return rejectValidation(`請輸入 ${nameLabel} 的「異常原因」`);
       }
     }
 
@@ -1445,16 +1263,14 @@ export default function IqcDrawer({
     for (let k = 0; k < tempSheetLots.length; k++) {
       const lot = tempSheetLots[k];
       if (lot.qty === null || lot.qty === undefined || lot.qty <= 0) {
-        message.warning(`請輸入第 ${k + 1} 組原廠批號的到貨${isRollMaterial ? "卷" : "數量"}，且必須大於 0！`);
-        return false;
+        return rejectValidation(`請輸入第 ${k + 1} 組原廠批號的到貨${isRollMaterial ? "卷" : "數量"}，且必須大於 0！`);
       }
     }
 
     // 2. 檢核總量是否配平
     const totalAllocated = tempSheetLots.reduce((sum, l) => sum + (Number(l.qty) || 0), 0);
     if (totalAllocated !== (detail?.rollCount ?? 0)) {
-      message.warning(`${isRollMaterial ? "卷料" : "片料"}入庫數量分配不平衡！進貨總量: ${(detail?.rollCount ?? 0).toLocaleString()} ${isRollMaterial ? "卷" : "PCS"}，目前分配總量: ${totalAllocated.toLocaleString()} ${isRollMaterial ? "卷" : "PCS"}`);
-      return false;
+      return rejectValidation(`${isRollMaterial ? "卷料" : "片料"}入庫數量分配不平衡！進貨總量: ${(detail?.rollCount ?? 0).toLocaleString()} ${isRollMaterial ? "卷" : "PCS"}，目前分配總量: ${totalAllocated.toLocaleString()} ${isRollMaterial ? "卷" : "PCS"}`);
     }
 
     return true;
@@ -1468,6 +1284,7 @@ export default function IqcDrawer({
   };
 
   const handleSubmit = () => {
+    if (!detail) return;
     const action = overallResult === "Concession" ? "concession" : "complete";
     if (guardDisposition(action)) return;
     if (!validateRevisionAndReasons()) return;
@@ -1511,20 +1328,20 @@ export default function IqcDrawer({
         }))
       : allocateSheetGroupQuantities(displayedRolls, tempSheetLots);
 
-    const executeSubmit = (finalRolls: any[], finalLots: any[]) => {
+    const executeSubmit = (finalRolls: IqcSampleRow[], finalLots: IqcLotGroupRow[]) => {
       if (guardDisposition(action)) return;
       const resolved = resolveSampleGroups(finalRolls, finalLots);
       if (!resolved) return;
       const groupsPayload = finalLots.map((lot, idx) => {
         const cleanLotNo = (lot.supplierLotNo || "").trim().toUpperCase();
-        const lotRolls = resolved.filter((r: any) => r._groupId === lot.id);
+        const lotRolls = resolved.filter((r) => r._groupId === lot.id);
 
         return {
           groupSeq: idx + 1,
           supplierLotNo: cleanLotNo,
           allocatedQty: Number(lot.qty) || 0,
           sampleQty: Number(lot.sampleQty) || 0,
-          samples: lotRolls.map((r: any, rIdx: number) => serializeSample(r, {
+          samples: lotRolls.map((r, rIdx: number) => serializeSample(r, {
             seq: rIdx + 1,
             sampleNo: r.sampleNo || String(rIdx + 1).padStart(2, "0"),
             rollNo: r.rollNo || `S-${String(rIdx + 1).padStart(2, "0")}`,
@@ -1550,7 +1367,7 @@ export default function IqcDrawer({
         ...(detail.inspectionType === "Production" ? { productionGoodQuantity: productionGoodQuantity === null ? null : parseProductionQuantity(productionGoodQuantity, detail.productionQuantityUnit), productionDefectQuantity: productionDefectQuantity === null ? null : parseProductionQuantity(productionDefectQuantity, detail.productionQuantityUnit) } : { standardLength: standardLength || undefined }),
         rolls: finalRolls.map((r) => serializeSample(r)),
         groups: groupsPayload, // 💡 補上品質過帳分群列表
-      };
+      } as CompleteIqcPayload;
 
       completeMutation.mutate(payload);
     };
@@ -1559,7 +1376,7 @@ export default function IqcDrawer({
     if (
       isRollMaterial &&
       overallResult === "Concession" &&
-      displayedRolls.length < detail?.rollCount
+      displayedRolls.length < (detail.rollCount ?? 0)
     ) {
       modal.confirm({
         title: "品質特採安全提示",
@@ -1589,577 +1406,61 @@ export default function IqcDrawer({
   // ==========================================
   // 💡 批號分配表格欄位 Memo 緩存 (防止 inline columns 重新建立導致輸入框 Focus 遺失)
   // ==========================================
-  const sheetLotsColumns = useMemo(() => {
-    return [
-      {
-        title: "#",
-        key: "index",
-        width: 50,
-        align: "center" as const,
-        render: (_: any, __: any, index: number) => index + 1
-      },
-      {
-        title: "原廠生產批號 (SupplierLotNo)",
-        dataIndex: "supplierLotNo",
-        key: "supplierLotNo",
-        render: (val: string, record: any) => {
-          if (isReadOnly) return <span className="font-mono font-bold text-[var(--ant-color-text)]">{val || <span className="text-slate-500">（空白）</span>}</span>;
-          return (
-            <Input
-              value={val}
-              size="small"
-              placeholder="請輸入或掃描原廠生產批號"
-              className="font-mono uppercase text-xs"
-              onFocus={(e) => {
-                e.target.select();
-                {
-                  editingLotRolls.current = {
-                    id: record.id,
-                    rollNos: new Set(rolls.filter(r => r._groupId === record.id).map(r => r.rollNo)),
-                  };
-                }
-              }}
-              onChange={(e) => {
-                const cleanVal = e.target.value.replace(/[\u4e00-\u9fa5]/g, "").toUpperCase();
-                setSheetLots(prev => prev.map(l => l.id === record.id ? { ...l, supplierLotNo: cleanVal } : l));
-                const members = editingLotRolls.current;
-                if (members?.id === record.id) {
-                  setRolls(prev => prev.map(r => members.rollNos.has(r.rollNo) ? updateSampleGroupLot(r, cleanVal) : r));
-                }
-              }}
-              onBlur={(e) => {
-                const cleanVal = e.target.value.trim().toUpperCase();
-                setSheetLots(prev => prev.map(l => l.id === record.id ? { ...l, supplierLotNo: cleanVal } : l));
-                const members = editingLotRolls.current;
-                if (members?.id === record.id) {
-                  setRolls(prev => prev.map(r => members.rollNos.has(r.rollNo) ? updateSampleGroupLot(r, cleanVal) : r));
-                }
-                editingLotRolls.current = null;
-              }}
-            />
-          );
-        }
-      },
-      {
-        title: isRollMaterial ? "到貨卷數 (卷)" : "到貨數量 (PCS)",
-        dataIndex: "qty",
-        key: "qty",
-        align: "right" as const,
-        width: 160,
-        render: (val: number, record: any) => {
-          if (isReadOnly) return <span className="font-mono font-bold text-[var(--ant-color-primary)]">{val?.toLocaleString()} {isRollMaterial ? "卷" : "PCS"}</span>;
-          return (
-            <InputNumber
-              value={val}
-              size="small"
-              min={1}
-              className="w-full text-xs font-mono"
-              onFocus={(e) => e.target.select()}
-              onChange={(num) => {
-                setSheetLots(prev => prev.map(l => l.id === record.id ? { ...l, qty: num || 0 } : l));
-              }}
-            />
-          );
-        }
-      },
-      {
-        title: isRollMaterial ? "抽樣卷數 (卷)" : "抽檢數 (PCS)",
-        dataIndex: "sampleQty",
-        key: "sampleQty",
-        align: "right" as const,
-        width: 140,
-        render: (val: number, record: any) => {
-          const numVal = record.sampleQty ?? 0;
-          if (isReadOnly) {
-            return (
-              <span className="font-mono font-bold text-[#52c41a]">
-                {numVal} {isRollMaterial ? "卷" : "PCS"}
-              </span>
-            );
-          }
-          return (
-            <InputNumber
-              aria-label={`抽樣數 ${record.supplierLotNo || "未填批號"}`}
-              value={numVal}
-              size="small"
-              min={0}
-              className="w-full text-xs font-mono"
-              onFocus={(e) => e.target.select()}
-              onChange={(num) => {
-                const newSampleQty = num || 0;
-                if (newSampleQty > numVal) {
-                  createRollSamples(record.id, newSampleQty - numVal);
-                } else if (newSampleQty < numVal) {
-                  const members = rolls.filter(r => r._groupId === record.id && !r._groupAmbiguous);
-                  if (members.length !== numVal || rolls.some(r => r._groupAmbiguous || !r._groupId)) {
-                    message.warning("無法安全選擇要移除的尾端樣品，請確認樣品分組身分。");
-                    return;
-                  }
-                  const removed = new Set(members.slice(newSampleQty));
-                  setRolls(prev => prev.filter(r => !removed.has(r)));
-                }
-                setSheetLots(prev => {
-                  const nextLots = prev.map(l => 
-                    l.id === record.id ? { ...l, sampleQty: newSampleQty } : l
-                  );
-                  const totalSampleCount = nextLots.reduce((sum, l) => sum + (l.sampleQty || 0), 0);
-                  setSampleSize(totalSampleCount);
-                  return nextLots;
-                });
-              }}
-            />
-          );
-        }
-      },
-      ...(!isReadOnly ? [{
-        title: "操作",
-        key: "action",
-        width: 70,
-        align: "center" as const,
-        render: (_: any, record: any) => (
-          <Button
-            type="text"
-            danger
-            size="small"
-            icon={<DeleteOutlined />}
-            onClick={() => {
-              const members = rolls.filter(r => r._groupId === record.id && !r._groupAmbiguous);
-              if (rolls.some(r => r._groupAmbiguous || !r._groupId) || members.length !== (record.sampleQty ?? 0)) {
-                message.warning("無法安全移除分組不明的樣品，請先確認樣品資料。");
-                return;
-              }
-              if (sheetLots.length <= 1) {
-                message.warning("至少必須保留一組原廠批號！");
-                return;
-              }
-              modal.confirm({
-                title: "確定要刪除此原廠批號嗎？",
-                content: "此操作會移除本組尚未填寫的新樣品。",
-                onOk: () => {
-                  setRolls(prev => prev.filter(r => !members.includes(r)));
-                  setSheetLots(prev => {
-                    const nextLots = prev.filter(l => l.id !== record.id);
-                    const totalSampleCount = nextLots.reduce((sum, l) => sum + (l.sampleQty || 0), 0);
-                    setSampleSize(totalSampleCount);
-                    return nextLots;
-                  });
-                }
-              });
-            }}
-          />
-        )
-      }] : [])
-    ];
-  }, [isRollMaterial, isReadOnly, sheetLots, rolls, message, modal]);
-
-  const columns = useMemo(() => {
-    const appearanceOptions = [
-      {
-        value: "Pass",
-        label: (
-          <Space size={8}>
-            <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#52c41a] shadow" />
-            <span>正常</span>
-          </Space>
-        )
-      },
-      {
-        value: "NG",
-        label: (
-          <Space size={8}>
-            <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#ff4d4f] shadow" />
-            <span>異常</span>
-          </Space>
-        )
-      }
-    ];
-
-    const baseCols = [
-      {
-        title: "流水號",
-        dataIndex: "seq",
-        key: "seq",
-        width: 80,
-        align: "left" as const,
-        render: (seq: number, record: any) => {
-          const isAutoApproved =
-            !!(isReadOnly && detail?.sampleSize && record.seq > detail.sampleSize);
-          return (
-            <Space>
-              <Badge
-                status={
-                  isAutoApproved || record.isOk == null ? "default" : record.isOk ? "success" : "error"
-                }
-              />
-              <Text
-                strong={record.isOk === false}
-                className={
-                  record.isOk === false ? "text-red-500 font-bold" : "text-slate-700"
-                }
-              >
-                {seq}
-              </Text>
-              {isAutoApproved && <Tag color="default">免檢</Tag>}
-            </Space>
-          );
+  const sheetLotsColumns = useMemo(
+    () =>
+      buildIqcGroupColumns({
+        isRollMaterial,
+        isReadOnly,
+        sheetLots,
+        rolls,
+        editingLotRollsRef: editingLotRolls,
+        setSheetLots,
+        setRolls,
+        setSampleSize,
+        createRollSamples,
+        notifyWarning: (content) => message.warning(content),
+        confirmDeleteLot: (onConfirm) => {
+          modal.confirm({
+            title: "確定要刪除此原廠批號嗎？",
+            content: "此操作會移除本組尚未填寫的新樣品。",
+            onOk: onConfirm,
+          });
         },
-      },
-      // 💡 表面外觀移到流水號後面！
-      {
-        title: "表面外觀 (無氣泡、髒污、摺皺)",
-        key: "appearance",
-        width: 220,
-        align: "left" as const,
-        render: (_: any, record: any) => {
-          const rollItem = record.inspectionItems?.find((i: any) => i.itemCode === "appearance");
-          const rawValue = record.appearance ?? rollItem?.measuredValue ?? null;
-          const currentVal = normalizeAppearance(rawValue);
+      }),
+    [isRollMaterial, isReadOnly, sheetLots, rolls, createRollSamples, message, modal],
+  );
 
-          if (isReadOnly) {
-            const option = appearanceOptions.find(o => o.value === currentVal);
-            return (
-              <span className="font-semibold text-xs text-[var(--ant-color-text)]">
-                {option ? option.label : String(rawValue || "未填寫")}
-              </span>
-            );
-          }
-
-          return (
-            <div className="w-full min-w-[180px]">
-              <Select
-                size="small"
-                value={currentVal}
-                onChange={(newVal) => {
-                  handleMeasuredItemValueChange(record.rollNo, "appearance", newVal);
-                }}
-                options={appearanceOptions}
-                className="w-full"
-              />
-            </div>
-          );
-        }
-      },
-      {
-        title: isRollMaterial ? "原廠生產批號 (SupplierLotNo)" : "對應原廠批號 (SupplierLotNo)",
-        dataIndex: "supplierLotNo",
-        key: "supplierLotNo",
-        width: 220,
-        align: "left" as const,
-        render: (val: string, record: any) => {
-          if (!isRollMaterial) {
-            const displayVal = val === "NO-LOT" ? "" : val;
-            return (
-              <Text strong className={displayVal ? "font-mono text-blue-600" : "font-mono text-slate-400 font-normal"}>
-                {displayVal || "（空白）"}
-              </Text>
-            );
-          }
-
-          if (isReadOnly) return <span className="font-mono font-bold text-blue-600">{val || "（空白）"}</span>;
-          const options = sheetLots.map(l => ({
-            label: `${l.supplierLotNo || "（空白）"}`,
-            value: l.id,
-          }));
-          const currentLot = sheetLots.find(l => l.id === record._groupId);
-          const canAssignLot = !record.sampleId && (canRemoveBlankSamples([record]) || record._groupAmbiguous || !record._groupId);
-
-          return (
-            <Select
-              size="small"
-              showSearch
-              optionFilterProp="label"
-              disabled={!canAssignLot}
-              value={currentLot?.id}
-              placeholder="選擇分配原廠批"
-              onChange={(selectedId) => {
-                if (!canAssignLot) return;
-                const targetLot = sheetLots.find(l => l.id === selectedId);
-                if (!targetLot) return;
-
-                if (record._groupId && !record._groupAmbiguous && record._groupId !== targetLot.id) {
-                  setSheetLots(prev => prev.map(l => l.id === record._groupId
-                    ? { ...l, sampleQty: l.sampleQty - 1 }
-                    : l.id === targetLot.id ? { ...l, sampleQty: l.sampleQty + 1 } : l));
-                } else if (!record._groupId || record._groupAmbiguous) {
-                  const currentInTarget = rolls.filter(r => r._groupId === targetLot.id && !r._groupAmbiguous).length;
-                  if (currentInTarget >= targetLot.sampleQty) {
-                    setSheetLots(prev => prev.map(l => l.id === targetLot.id ? { ...l, sampleQty: l.sampleQty + 1 } : l));
-                  }
-                }
-                setRolls((prevRolls) => prevRolls.map((r) => {
-                  if (r.rollNo !== record.rollNo) return r;
-                  const { _blankSnapshot, ...sample } = r;
-                  const nextSample = { ...sample, _groupId: targetLot.id, _groupAmbiguous: false, supplierLotNo: targetLot.supplierLotNo };
-                  return canRemoveBlankSamples([r]) ? markNewBlankSample(nextSample) : nextSample;
-                }));
-              }}
-              options={options}
-              className="w-full font-mono text-blue-600"
-            />
-          );
-        }
-      },
-      // 3. 實測厚度
-      {
-        title: `實測厚度(mm) (${detail?.standardThickness != null && Number.isFinite(detail.standardThickness) && detail.standardThickness > 0 ? `${detail.standardThickness}±0.002` : "未設定"})`,
-        key: "thickness",
-        width: 130,
-        align: "left" as const,
-        render: (_: any, record: any) => {
-          const rollItem = record.inspectionItems?.find((i: any) => i.itemCode === "thickness");
-          return (
-            <MeasuredInput
-              rollNo={record.rollNo}
-              itemCode="thickness"
-              initialValue={rollItem?.measuredValue ?? ""}
-              isReadOnly={isReadOnly}
-              onChange={handleMeasuredItemValueChange}
-            />
-          );
-        }
-      },
-      // 4. 實測寬度
-      {
-        title: `實測寬度(mm) (${detail?.standardWidth != null && Number.isFinite(detail.standardWidth) && detail.standardWidth > 0 ? `${detail.standardWidth}±0.5` : "未設定"})`,
-        key: "width",
-        width: 130,
-        align: "left" as const,
-        render: (_: any, record: any) => {
-          const rollItem = record.inspectionItems?.find((i: any) => i.itemCode === "width");
-          return (
-            <MeasuredInput
-              rollNo={record.rollNo}
-              itemCode="width"
-              initialValue={rollItem?.measuredValue ?? ""}
-              isReadOnly={isReadOnly}
-              onChange={handleMeasuredItemValueChange}
-            />
-          );
-        }
-      }
-    ];
-
-    if (isRollMaterial) {
-      // 5. 實測外徑
-      baseCols.push({
-        title: "實測外徑 (mm)",
-        dataIndex: "measuredOuterDiaMm",
-        key: "measuredOuterDiaMm",
-        width: 150,
-        align: "left" as const,
-        render: (val: number, record: any) => (
-          <InputNumber
-            size="small"
-            value={val !== undefined && val !== null ? val : undefined} // 💡 UX 拋光：允許為空，使使用者在倒退 (Backspace) 清除時，輸入框能保持空白，絕不突兀塞入預設值
-            placeholder="實測外徑"
-            disabled={isReadOnly}
-            min={0}
-            precision={1}
-            style={{ width: "100%" }}
-            onFocus={(e) => e.target.select()}
-            onChange={(num) => {
-              setRolls((prevRolls) =>
-                prevRolls.map((r) => {
-                  if (r.rollNo === record.rollNo) {
-                    // 💡 UX 拋光：當 num 為 null 時，直接設定為 null，允許使用者清除後重新輸入
-                    const updated = { ...r, measuredOuterDiaMm: num };
-                    return recalculateRollLengthForRoll(updated, detail?.standardThickness);
-                  }
-                  return r;
-                })
-              );
-            }}
-            className="font-mono text-left pl-2 w-full"
-          />
-        )
-      });
-
-      // 6. 實測長度
-      baseCols.push({
-        title: `實測長度(M) (${standardLength != null && Number.isFinite(standardLength) && standardLength > 0 ? `${standardLength}±5` : "未設定"})`,
-        key: "length",
-        width: 140,
-        align: "left" as const,
-        render: (_: any, record: any) => {
-          const Do = record.measuredOuterDiaMm;
-          const Di = Number(record.measuredCoreDiaMm ?? record.inspectionItems?.find((i: any) => i.itemCode === "core_dia")?.measuredValue);
-          const t = positiveMeasurement(detail?.standardThickness);
-
-          const calculatedMeters = calculateRollLength(Do, Di, t);
-          const stdLength = standardLength != null && Number.isFinite(standardLength) && standardLength > 0 ? standardLength : null;
-          const deviation = calculatedMeters > 0 && stdLength != null
-            ? Math.round(((calculatedMeters - stdLength) / stdLength) * 1000) / 10
-            : null;
-
-          return (
-            <div className="font-mono text-left pl-2 font-bold text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-950/40 px-1.5 py-0.5 rounded border border-blue-200/50 dark:border-blue-800/50">
-              <span>{calculatedMeters > 0 ? `${calculatedMeters} M` : "無法計算"}</span>
-              {deviation != null && (
-                <span className={`ml-1 text-[9px] font-semibold ${deviation >= 0 ? "text-green-600 dark:text-green-400" : "text-rose-600 dark:text-rose-400"}`}>
-                  ({deviation >= 0 ? "+" : ""}{deviation}%)
-                </span>
-              )}
-            </div>
-          );
-        }
-      });
-
-      // 7. 內管芯外徑
-      baseCols.push({
-        title: `內管芯外徑(mm) (${standardCoreDia != null && standardCoreDia > 0 ? `${standardCoreDia}` : "未設定"})`,
-        key: "core_dia",
-        width: 130,
-        align: "left" as const,
-        render: (_: any, record: any) => {
-          const rollItem = record.inspectionItems?.find((i: any) => i.itemCode === "core_dia");
-          return (
-            <MeasuredInput
-              rollNo={record.rollNo}
-              itemCode="core_dia"
-              initialValue={rollItem?.measuredValue ?? ""}
-              isReadOnly={isReadOnly}
-              onChange={handleMeasuredItemValueChange}
-            />
-          );
-        }
-      });
-    } else {
-      // 6. 實測長度
-      baseCols.push({
-        title: `實測長度(mm) (${standardLength != null && Number.isFinite(standardLength) && standardLength > 0 ? `${standardLength}±5` : "未設定"})`,
-        key: "length",
-        width: 130,
-        align: "left" as const,
-        render: (_: any, record: any) => {
-          const rollItem = record.inspectionItems?.find((i: any) => i.itemCode === "length");
-          return (
-            <MeasuredInput
-              rollNo={record.rollNo}
-              itemCode="length"
-              initialValue={rollItem?.measuredValue ?? ""}
-              isReadOnly={isReadOnly}
-              onChange={handleMeasuredItemValueChange}
-            />
-          );
-        }
-      });
-    }
-
-    // 每個樣品只保留統一檢驗判定。
-
-    // 9. 檢驗判定
-    baseCols.push({
-      title: "檢驗判定",
-      key: "isOk",
-      width: 160,
-      align: "center" as const,
-      render: (_: any, record: any) => (
-        <Radio.Group
-          value={record.isOk}
-          disabled={isReadOnly}
-          onChange={(e) => handleStatusChange(record.rollNo, e.target.value)}
-          optionType="button"
-          buttonStyle="solid"
-          size="small"
-        >
-          {record.isOk == null && <span>未判定</span>}
-          <Radio.Button 
-            value={true} 
-            className="px-2"
-            style={
-              record.isOk === true
-                ? {
-                    backgroundColor: "#52c41a",
-                    borderColor: "#52c41a",
-                    color: "#fff",
-                    opacity: isReadOnly ? 0.65 : 1,
-                  }
-                : undefined
-            }
-          >
-            合格
-          </Radio.Button>
-          <Radio.Button 
-            value={false} 
-            className="px-2"
-            style={
-              record.isOk === false
-                ? {
-                    backgroundColor: "#ff4d4f",
-                    borderColor: "#ff4d4f",
-                    color: "#fff",
-                    opacity: isReadOnly ? 0.65 : 1,
-                  }
-                : undefined
-            }
-          >
-            異常
-          </Radio.Button>
-        </Radio.Group>
-      ),
-    });
-
-    baseCols.push({
-      title: "異常原因",
-      key: "defectReason",
-      width: 220,
-      render: (_: any, record: any) => {
-        if (isReadOnly) {
-          return record.isOk === false ? (record.defectReason || "未提供") : "-";
-        }
-        return (
-          <Input
-            aria-label={isRollMaterial ? `${record.rollNo}異常原因` : `第 ${record.seq} 筆異常原因`}
-            placeholder="請輸入異常原因"
-            value={record.defectReason ?? ""}
-            disabled={record.isOk !== false}
-            onChange={(event) => {
-              const value = event.target.value;
-              setRolls(prev => prev.map(r => r.rollNo === record.rollNo ? { ...r, defectReason: value } : r));
-            }}
-          />
-        );
-      },
-    });
-
-    if (isCompletedAndPosted) {
-      baseCols.push({
-        title: "標籤補印",
-        key: "print_action",
-        width: 90,
-        align: "center" as const,
-        render: (_: any, record: any) => {
-          if (record.isOk === false)
-            return <span className="text-slate-400">-</span>;
-          return (
-            <Tooltip title="單卷補印合格標籤">
-              <Button
-                type="text"
-                size="small"
-                icon={<PrinterOutlined style={{ color: "#722ed1" }} />}
-                onClick={() => handlePrintSingleLabelPdf(record.rollNo)}
-              />
-            </Tooltip>
-          );
-        },
-      });
-    }
-
-    return baseCols;
-  }, [
-    isReadOnly,
-    isReadOnlyPermanent,
-    isCompletedAndPosted,
-    handleMeasuredItemValueChange,
-    handleStatusChange,
-    detail,
-    handlePrintSingleLabelPdf,
-    isRollMaterial,
-    sheetLots,
-    standardCoreDia,
-    calculateRollLength,
-    recalculateRollLengthForRoll
-  ]);
+  const columns = useMemo(
+    () =>
+      buildIqcSampleColumns({
+        isReadOnly,
+        isCompletedAndPosted,
+        isRollMaterial,
+        detail,
+        sheetLots,
+        rolls,
+        standardCoreDia,
+        standardLength,
+        setSheetLots,
+        setRolls,
+        handleMeasuredItemValueChange,
+        handleStatusChange,
+        handlePrintSingleLabelPdf,
+      }),
+    [
+      isReadOnly,
+      isCompletedAndPosted,
+      isRollMaterial,
+      detail,
+      sheetLots,
+      rolls,
+      standardCoreDia,
+      standardLength,
+      handleMeasuredItemValueChange,
+      handleStatusChange,
+      handlePrintSingleLabelPdf,
+    ],
+  );
 
   const totalLength = useMemo(() => {
     if (!detail) return 0;
@@ -2345,10 +1646,10 @@ export default function IqcDrawer({
           </Space>
         </Card>}
         <ActionBar
-          createdBy={detail?.createdBy}
-          createdAt={detail?.createdAt}
-          updatedBy={detail?.updatedBy}
-          updatedAt={detail?.updatedAt}
+          createdBy={detail?.createdBy ?? undefined}
+          createdAt={detail?.createdAt ?? undefined}
+          updatedBy={detail?.updatedBy ?? undefined}
+          updatedAt={detail?.updatedAt ?? undefined}
           actions={getActionBarActions()}
         />
         {detail && (
@@ -2369,8 +1670,8 @@ export default function IqcDrawer({
                   isViewMode={isReadOnly}
                   isUpdateMode={!isReadOnly}
                   hideDefaultFooter={true}
-                  onValuesChange={(values: any) => {
-                    if (detail.inspectionType !== "Production" && values.standardLength !== undefined && values.standardLength !== standardLength) {
+                  onValuesChange={(values: Record<string, unknown>) => {
+                    if (detail.inspectionType !== "Production" && typeof values.standardLength === "number" && values.standardLength !== standardLength) {
                       setStandardLength(values.standardLength);
                     }
                   }}
@@ -2505,295 +1806,32 @@ export default function IqcDrawer({
                 />
               </Card>
 
-              {/* 💡 1. 最終品質判定 Dialog Modal */}
-              <Modal
-                title={
-                  <Space>
-                    <ExclamationCircleOutlined
-                      className={
-                        ngCount > 0 ? "text-amber-500" : "text-green-500"
-                      }
-                    />
-                    <span>最終品質判定與過帳 (QE Disposition & Post)</span>
-                  </Space>
-                }
-                open={isDecisionModalOpen}
-                onCancel={() => setIsDecisionModalOpen(false)}
-                okText={
-                  overallResult === "Concession" &&
-                  detail?.inspectionStatus === "Pending" &&
-                  isRollMaterial
-                    ? "確認並啟動 100% 全檢"
-                    : overallResult === "Concession"
-                      ? "確認並提交特採申請"
-                      : "確認過帳"
-                }
-                cancelText="取消"
-                okButtonProps={{ disabled: !!getDispositionBlockReason(
-                  overallResult === "Concession"
-                    ? detail?.inspectionStatus === "Pending" && isRollMaterial ? "escalate" : "concession"
-                    : "complete"
-                ) }}
-                onOk={
-                  overallResult === "Concession" &&
-                  detail?.inspectionStatus === "Pending" &&
-                  isRollMaterial
-                    ? handleEscalate
-                    : handleSubmit
-                }
-                confirmLoading={
-                  overallResult === "Concession" &&
-                  detail?.inspectionStatus === "Pending" &&
-                  isRollMaterial
-                    ? escalateMutation.isPending
-                    : completeMutation.isPending
-                }
-                footer={
-                  overallResult === "Concession" && detail?.inspectionStatus === "Pending" && isRollMaterial ? (
-                    <div className="flex justify-end gap-2">
-                      <Button onClick={() => setIsDecisionModalOpen(false)}>
-                        取消
-                      </Button>
-                      <Button
-                        type="dashed"
-                        className="border-amber-500 text-amber-600 hover:bg-amber-50/10 font-bold"
-                        loading={escalateMutation.isPending}
-                        disabled={!!getDispositionBlockReason("escalate")}
-                        onClick={handleEscalate}
-                      >
-                        啟動 100% 全檢
-                      </Button>
-                      <Button
-                        type="primary"
-                        className="bg-blue-600 hover:bg-blue-500 text-white border-none font-bold"
-                        loading={completeMutation.isPending}
-                        disabled={!!getDispositionBlockReason("concession")}
-                        onClick={handleSubmit}
-                      >
-                        直接提交特採申請
-                      </Button>
-                    </div>
-                  ) : undefined
-                }
-                width={550}
-                destroyOnHidden
-              >
-                <div className="space-y-4 py-3">
-                  <div>
-                    <Text type="secondary" className="block mb-2">
-                      請選擇此批品質檢驗最終判定結果：
-                    </Text>
-                    <Radio.Group
-                      value={overallResult}
-                      onChange={(e) => {
-                        setOverallResult(e.target.value);
-                        if (e.target.value === "Reject") {
-                          setResponsibleParty(detail?.supplierCode);
-                        }
-                      }}
-                      className="w-full flex flex-col gap-3"
-                    >
-                      <Radio.Button
-                        value="AllPass"
-                        disabled={ngCount > 0}
-                        className="w-full py-2 h-auto flex flex-col items-center"
-                      >
-                        <CheckCircleOutlined className="text-green-500 text-lg mb-1" />
-                        <Text strong className="text-green-700">
-                          AllPass (全部通過)
-                        </Text>
-                        <Text type="secondary" className="text-xs">
-                          整批無異常，全數建卡並正式入庫。
-                        </Text>
-                      </Radio.Button>
-
-                      {detail.inspectionType === "Production" && <Radio.Button value="Partial">Partial (部分合格，部分報廢)</Radio.Button>}
-                      {detail.inspectionType !== "Production" && !detail.sourceDocNumber?.startsWith("CR") && <Radio.Button
-                        value="Concession"
-                        disabled={ngCount === 0}
-                        className="w-full py-2 h-auto flex flex-col items-center"
-                      >
-                        <ExclamationCircleOutlined className="text-amber-500 text-lg mb-1" />
-                        <Text strong className="text-amber-700">
-                          Concession (申請特採)
-                        </Text>
-                        <Text type="secondary" className="text-xs">
-                          有瑕疵但急需/客戶允收，走會簽流程，核准後全數入庫。
-                        </Text>
-                      </Radio.Button>}
-
-                      <Radio.Button
-                        value="Reject"
-                        className="w-full py-2 h-auto flex flex-col items-center"
-                      >
-                        <CloseCircleOutlined className="text-red-500 text-lg mb-1" />
-                        <Text strong className="text-red-700">
-                          {detail.inspectionType === "Production" ? "Reject (全部報廢)" : "Reject (全部退回)"}
-                        </Text>
-                        <Text type="secondary" className="text-xs">
-                          {detail.inspectionType === "Production" ? "整批報廢，不建立可用庫存。" : "整批拒收退回，全數不建卡入庫，採購量全額扣回。"}
-                        </Text>
-                      </Radio.Button>
-                    </Radio.Group>
-                  </div>
-
-                  {/* 當有 NG 卷判定退貨時，彈出剛性對帳與扣款警告 */}
-                  {detail.inspectionType !== "Production" && ngCount > 0 && overallResult === "Reject" && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      icon={
-                        <WarningOutlined className="text-amber-600 text-lg" />
-                      }
-                      title={
-                        <Text strong className="text-amber-800">
-                          採購對帳與扣款安全防護
-                        </Text>
-                      }
-                      description={
-                        <Text type="secondary" className="text-xs block mt-1">
-                          系統偵測到此批到貨判定不合格退貨。
-                          過帳後將自動扣減採購單{" "}
-                          <Text code>{detail?.purchaseOrderNumber}</Text>
-                          已到貨量，未交量自動釋放，財務將自動扣款，避免企業資產流失。
-                        </Text>
-                      }
-                    />
-                  )}
-
-                  {/* 特採申請前置警示與列印指引 */}
-                  {overallResult === "Concession" && (
-                    <Alert
-                      type="info"
-                      showIcon
-                      title={
-                        <Text strong className="text-blue-800">
-                          特採過帳防護與列印說明
-                        </Text>
-                      }
-                      description={
-                        <Text type="secondary" className="text-xs block mt-1">
-                          選擇特採後，系統會
-                          <strong>自動帶入全部 QC 實測明細數據</strong>
-                          產生「特採申請會簽單」。
-                          過帳後單據狀態將進入「特採審核中」，請於列表或本單左下方
-                          <strong>列印特採申請單（PDF）</strong>
-                          進行各部門主管線下會簽。
-                        </Text>
-                      }
-                    />
-                  )}
-
-                  <div>
-                    <Text type="secondary" className="block mb-1">
-                      品質異常判定責任歸屬 (若有):
-                    </Text>
-                    <Select
-                      className="w-full"
-                      value={responsibleParty}
-                      disabled={overallResult === "AllPass"}
-                      onChange={setResponsibleParty}
-                      options={[
-                        {
-                          value: detail.supplierCode,
-                          label: `供應商: ${detail.supplierName}`,
-                        },
-                        { value: "LOG-EXPRESS", label: "物流商責任" },
-                        { value: "INTERNAL-OP", label: "內部責任" },
-                      ]}
-                    />
-                  </div>
-
-                  <div>
-                    <Text type="secondary" className="block mb-1">
-                      品檢判定說明 / NCR 處置備註:
-                    </Text>
-                    <Input.TextArea
-                      placeholder="請輸入判定與備註"
-                      value={notes}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => setNotes(e.target.value)}
-                      rows={3}
-                    />
-                  </div>
-                </div>
-              </Modal>
-
-              {/* 💡 2. 主管特採會簽核定審查 Dialog Modal */}
-              <Modal
-                title={
-                  <Space>
-                    <AuditOutlined className="text-amber-500" />
-                    <span>特採會簽決策審查 (Concession Review)</span>
-                  </Space>
-                }
-                open={isReviewModalOpen}
-                onCancel={() => setIsReviewModalOpen(false)}
-                footer={null}
-                width={500}
-                destroyOnHidden
-              >
-                <div className="space-y-4 py-3">
-                  <Alert
-                    type="info"
-                    showIcon
-                    title="目前此單處於【特採會簽審核中】"
-                    description="請點擊下方下載/列印帶入全部 QC 實測數據的紙本會簽單。完成線下跨部門會簽後，主管請在下方輸入核定意見並點擊「核准」或「拒絕」。"
-                  />
-
-                  <Button
-                    type="dashed"
-                    size="large"
-                    loading={isDownloading}
-                    className="w-full border-amber-500 text-amber-600 rounded-md hover:bg-amber-50/20 font-bold"
-                    onClick={handlePrintConcessionPdf}
-                    icon={<FilePdfOutlined />}
-                  >
-                    下載/列印 A4 特採申請會簽單 (PDF)
-                  </Button>
-
-                  <Divider className="my-2" />
-
-                  <div>
-                    <Text type="secondary" className="block mb-1">
-                      跨部門主管審查與核定意見：
-                    </Text>
-                    <Input.TextArea
-                      placeholder="請輸入審查核定意見與備註（例如：已取得客戶限度書同意，特採放行）..."
-                      value={notes}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => setNotes(e.target.value)}
-                      rows={4}
-                    />
-                  </div>
-
-                  <Row gutter={12} className="pt-2">
-                    <Col span={12}>
-                      <Button
-                        type="primary"
-                        size="large"
-                        className="w-full bg-green-600 hover:bg-green-500 rounded-md text-white font-bold border-none"
-                        loading={approveConcessionMutation.isPending}
-                        onClick={() => approveConcessionMutation.mutate(notes)}
-                      >
-                        核准特採全數入庫
-                      </Button>
-                    </Col>
-                    <Col span={12}>
-                      <Button
-                        danger
-                        type="primary"
-                        size="large"
-                        className="w-full rounded-md font-bold"
-                        loading={rejectConcessionMutation.isPending}
-                        onClick={() => rejectConcessionMutation.mutate(notes)}
-                      >
-                        拒絕特採退回
-                      </Button>
-                    </Col>
-                  </Row>
-                </div>
-              </Modal>
+              <IqcDispositionModals
+                detail={detail}
+                isRollMaterial={isRollMaterial}
+                ngCount={ngCount}
+                overallResult={overallResult}
+                setOverallResult={setOverallResult}
+                responsibleParty={responsibleParty}
+                setResponsibleParty={setResponsibleParty}
+                notes={notes}
+                setNotes={setNotes}
+                isDecisionModalOpen={isDecisionModalOpen}
+                onCloseDecisionModal={() => setIsDecisionModalOpen(false)}
+                isReviewModalOpen={isReviewModalOpen}
+                onCloseReviewModal={() => setIsReviewModalOpen(false)}
+                getDispositionBlockReason={getDispositionBlockReason}
+                onEscalate={handleEscalate}
+                onSubmitDecision={handleSubmit}
+                escalatePending={escalateMutation.isPending}
+                completePending={completeMutation.isPending}
+                isDownloading={isDownloading}
+                onPrintConcessionPdf={handlePrintConcessionPdf}
+                approvePending={approveConcessionMutation.isPending}
+                rejectPending={rejectConcessionMutation.isPending}
+                onApproveConcession={(reviewNotes) => approveConcessionMutation.mutate(reviewNotes)}
+                onRejectConcession={(reviewNotes) => rejectConcessionMutation.mutate(reviewNotes)}
+              />
             </div>
           </div>
         )}

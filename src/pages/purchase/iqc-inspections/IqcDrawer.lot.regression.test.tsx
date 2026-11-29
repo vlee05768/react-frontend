@@ -135,13 +135,13 @@ it.each([false, true])('撤回既有組新增的空白樣品（批號變更：%s
   render(<QueryClientProvider client={qc}><App><IqcDrawer iqcRecordId="retract" open onClose={() => {}} onSuccess={() => {}} /></App></QueryClientProvider>);
   await screen.findAllByText('OLD');
   fireEvent.click(screen.getByRole('button', { name: /編輯/ }));
-  fireEvent.change(screen.getByRole('spinbutton', { name: '抽樣數 OLD' }), { target: { value: '2' } });
+  fireEvent.change(screen.getByRole('spinbutton', { name: '第 1 組抽樣數' }), { target: { value: '2' } });
   expect(document.getElementById('iqc_input_RETRACT-R02_core_dia')).toBeTruthy();
   if (rename) {
     const lot = screen.getByPlaceholderText('請輸入或掃描原廠生產批號');
     fireEvent.focus(lot); fireEvent.change(lot, { target: { value: 'NEW' } }); fireEvent.blur(lot);
   }
-  fireEvent.change(screen.getByRole('spinbutton', { name: `抽樣數 ${rename ? 'NEW' : 'OLD'}` }), { target: { value: '1' } });
+  fireEvent.change(screen.getByRole('spinbutton', { name: '第 1 組抽樣數' }), { target: { value: '1' } });
   expect(document.getElementById('iqc_input_RETRACT-R02_core_dia')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /儲存/ }));
   await waitFor(() => expect(api.post).toHaveBeenCalled());
@@ -160,12 +160,12 @@ it('批號更新後仍允許依草稿抽樣數移除已量測尾端新樣品', a
   render(<QueryClientProvider client={qc}><App><IqcDrawer iqcRecordId="keep" open onClose={() => {}} onSuccess={() => {}} /></App></QueryClientProvider>);
   await screen.findAllByText('OLD');
   fireEvent.click(screen.getByRole('button', { name: /編輯/ }));
-  fireEvent.change(screen.getByLabelText('抽樣數 OLD'), { target: { value: '2' } });
+  fireEvent.change(screen.getByLabelText('第 1 組抽樣數'), { target: { value: '2' } });
   const measured = document.getElementById('iqc_input_KEEP-R02_core_dia') as HTMLInputElement;
   fireEvent.change(measured, { target: { value: '88' } }); fireEvent.blur(measured);
   const lot = screen.getByPlaceholderText('請輸入或掃描原廠生產批號');
   fireEvent.focus(lot); fireEvent.change(lot, { target: { value: 'NEW' } }); fireEvent.blur(lot);
-  fireEvent.change(screen.getByLabelText('抽樣數 NEW'), { target: { value: '1' } });
+  fireEvent.change(screen.getByLabelText('第 1 組抽樣數'), { target: { value: '1' } });
   expect(document.getElementById('iqc_input_KEEP-R02_core_dia')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /儲存/ }));
   await waitFor(() => expect(api.post).toHaveBeenCalled());
