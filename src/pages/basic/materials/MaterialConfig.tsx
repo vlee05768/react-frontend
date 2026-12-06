@@ -9,26 +9,18 @@ import { CheckOutlined, CloseOutlined, LockOutlined, UnlockOutlined } from "@ant
 import { DictLabel } from "@/components/Form/DictLabel";
 import { BrandSelect } from "./components/BrandSelect";
 import { ModelSelect } from "./components/ModelSelect";
-import { getApiV1Material } from "@/api/generated/sdk.gen";
-import { Modal, Space, Tooltip, Button } from "antd";
-import { logger } from '@/utils/logger';
+import { Space, Tooltip, Button } from "antd";
 
 export const materialFormOptions = [
   { label: "捲材 (R)", value: "R" },
   { label: "片材 (S)", value: "S" },
 ];
 
-export type MaterialBrandModelCheckResult =
-  | { status: "skipped" }
-  | { status: "checked" }
-  | { status: "conflict" }
-  | { status: "lookup-failed" };
-
-// 計算編碼與自動關聯欄位與廠牌/型號型態防呆檢查
+// 計算編碼與自動關聯欄位
 export const generateCode = (
   context: any,
   setValue: any,
-): Promise<MaterialBrandModelCheckResult> | undefined => {
+): void => {
   const { materialForm, brand, modelNo, thickness } = context.values;
   
   // 只要有任何一個必要欄位為空，就清空編碼和名稱
@@ -41,7 +33,7 @@ export const generateCode = (
   if (isMissingFields) {
     setValue("code", "");
     setValue("name", "");
-    return Promise.resolve({ status: "skipped" });
+    return;
   }
 
   // 數值去掉最右邊的0: 利用 Number() 自動去掉多餘的 0，再轉回字串
@@ -74,47 +66,6 @@ export const generateCode = (
   } else if (materialForm === "S") {
     setValue("auxUOM", "PCS");
   }
-
-  // === 非同步防呆檢核：同廠牌、型號不可同時是片料（片材）與卷料（捲材） ===
-  return getApiV1Material({
-    query: {
-      Brand: upperBrand,
-      ModelNo: upperModelNo,
-      pageSize: -1, // 透過 -1 取得所有符合條件的原料，避免分頁限制漏檢
-    },
-  })
-    .then((res) => {
-      const existingItems = (res?.data as any)?.data?.data || (res?.data as any)?.data || [];
-      
-      // 嚴格比對廠牌與型號（排除模糊查詢結果）
-      const conflictItem = existingItems.find((item: any) => {
-        const isSameBrand = (item.brand || "").trim().toUpperCase() === upperBrand;
-        const isSameModel = (item.modelNo || "").trim().toUpperCase() === upperModelNo;
-        return isSameBrand && isSameModel && item.materialForm !== materialForm;
-      });
-
-      if (conflictItem) {
-        const existingFormText = conflictItem.materialForm === "R" ? "捲材 (卷料)" : "片材 (片料)";
-        const currentFormText = materialForm === "R" ? "捲材 (卷料)" : "片材 (片料)";
-        Modal.error({
-          centered: true,
-          title: "防呆提示",
-          content: `廠牌「${upperBrand}」與型號「${upperModelNo}」已在系統中被設定為「${existingFormText}」，不允許同時新增為「${currentFormText}」！`,
-        });
-
-        // 發生衝突時，重置型態並清空自動產生的欄位
-        setValue("materialForm", undefined);
-        setValue("code", "");
-        setValue("name", "");
-        return { status: "conflict" as const };
-      }
-
-      return { status: "checked" as const };
-    })
-    .catch(() => {
-      logger.error("material.brand-model.conflict-check.failed");
-      return { status: "lookup-failed" as const };
-    });
 };
 
 export const materialSearchFormConfig = (): SearchFieldConfig[] => [

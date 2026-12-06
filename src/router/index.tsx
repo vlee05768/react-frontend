@@ -74,6 +74,7 @@ const QuickRollTransfer = withSuspense(
 const StorageTransactionsList = withSuspense(lazy(() => import('@/pages/warehouse/inventory-movements/StorageTransactionsList')));
 const ProductsList = withSuspense(lazy(() => import('@/pages/basic/products/ProductsList')));
 const InventoryAdjustmentList = withSuspense(lazy(() => import('@/pages/warehouse/inventory-adjustments/InventoryAdjustmentList')));
+const MaterialTransferList = withSuspense(lazy(() => import('@/pages/warehouse/material-transfers/MaterialTransferList')));
 const BrandModelsLayout = withSuspense(lazy(() => import('@/pages/basic/brand-models/BrandModelsLayout')));
 const OrdersList = withSuspense(lazy(() => import('@/pages/sales/orders/OrdersList')));
 const PurchaseOrdersList = withSuspense(lazy(() => import('@/pages/purchase/orders/PurchaseOrdersList')));
@@ -157,6 +158,7 @@ export const router = createBrowserRouter([
       { path: 'warehouse/inventory-movements', element: <StorageTransactionsList /> },
       { path: 'basic/products/:viewId?', element: <ProductsList /> },
       { path: 'warehouse/inventory-adjustments/:viewId?', element: <InventoryAdjustmentList /> },
+      { path: 'warehouse/material-transfers', element: <MaterialTransferList /> },
       { path: 'basic/brand-models', element: <BrandModelsLayout /> },
       { path: 'basic/materials/:viewId?', element: <MaterialList /> },
       { path: 'basic/molds/:viewId?', element: <MoldList /> },

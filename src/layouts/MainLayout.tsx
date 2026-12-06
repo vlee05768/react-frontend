@@ -73,6 +73,7 @@ const ROUTE_MAPPING: Record<string, string> = {
   'Warehouse.Inventory': '/warehouse/inventory',
   'Warehouse.InventoryMovements': '/warehouse/inventory-movements',
   'Warehouse.InventoryAdjustments': '/warehouse/inventory-adjustments',
+  'Warehouse.MaterialTransfers': '/warehouse/material-transfers',
 
   'ProductionQuality.WorkOrders': '/production-quality/work-orders',
   'ProductionQuality.WorkOrderCostSettlement': '/production-quality/work-order-cost-settlement',
@@ -106,6 +107,7 @@ const ROUTE_PERMISSION_MAP: Record<string, string> = {
   '/warehouse/inventory': 'Warehouse.Inventory.View',
   '/warehouse/inventory-movements': 'Warehouse.InventoryMovements.View',
   '/warehouse/inventory-adjustments': 'Warehouse.InventoryAdjustments.View',
+  '/warehouse/material-transfers': 'material-transfer:read',
   '/warehouse/customer-material-receipt': 'Warehouse.InventoryMovements.View',
   '/basic/molds': 'BasicData.Molds.View',
   '/basic/machines': 'BasicData.Machines.View',
@@ -307,6 +309,11 @@ export default function MainLayout() {
                     label: '原料入庫管理',
                   });
                 }
+              }
+            }
+            if (node.key === 'Warehouse' && hasPermission('material-transfer:read')) {
+              if (!children.some(c => c.key === '/warehouse/material-transfers')) {
+                children.push({ key: '/warehouse/material-transfers', label: '原料轉料單' });
               }
             }
             if (node.key === 'System' && hasPermission('audit:read')) {

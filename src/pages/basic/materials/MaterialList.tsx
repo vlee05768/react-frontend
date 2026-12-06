@@ -30,7 +30,6 @@ import ProductBom from '../products/Tabs/ProductBom';
 import { ANIMATION_DELAY_MS, DRAWER_WIDTH_MAIN, MODAL_BODY_MAX_HEIGHT, MODAL_WIDTH_SEARCH } from '@/constants';
 import { TABLE_ACTION_ICON_SIZE } from '@/constants/ui';
 import { ActionBar } from '@/components/common/ActionBar';
-import { logger } from '@/utils/logger';
 import { recalculateAllMaterialEstimatedCosts, recalculateMaterialEstimatedCost, getEstimatedCostRecalculationMessage } from './materialEstimatedCost';
 import { MaterialEstimatedCostRecalculationAction } from './MaterialEstimatedCostRecalculationAction';
 
@@ -233,52 +232,8 @@ export default function MaterialList() {
     setIsDrawerEditing(true);
   };
 
-  const handleCrudSubmit = async (values: any) => {
+  const handleCrudSubmit = (values: any) => {
     if (isCreateDrawerOpen) {
-      try {
-        const brand = (values.brand || "").trim().toUpperCase();
-        const modelNo = (values.modelNo || "").trim().toUpperCase();
-        const currentForm = values.materialForm; // 'R' or 'S'
-
-        // 呼叫 API 查詢同廠牌、型號的原料
-        const res = await getApiV1Material({
-          query: {
-            Brand: brand,
-            ModelNo: modelNo,
-            pageSize: -1, // 透過 -1 取得所有符合條件的原料，避免分頁限制漏檢
-          },
-        });
-
-        // 取得已存在的原料列表
-        const existingItems = (res?.data as any)?.data?.data || (res?.data as any)?.data || [];
-
-        // 嚴格比對廠牌與型號（排除模糊查詢結果）
-        const conflictItem = existingItems.find((item: any) => {
-          const isSameBrand = (item.brand || "").trim().toUpperCase() === brand;
-          const isSameModel = (item.modelNo || "").trim().toUpperCase() === modelNo;
-          return isSameBrand && isSameModel && item.materialForm !== currentForm;
-        });
-
-        if (conflictItem) {
-          const existingFormText = conflictItem.materialForm === "R" ? "捲材" : "片材";
-          const currentFormText = currentForm === "R" ? "捲材" : "片材";
-          modal.error({
-            centered: true,
-            title: "防呆提示",
-            content: `廠牌「${brand}」與型號「${modelNo}」在系統中已設定為「${existingFormText}」，不允許同時新增為「${currentFormText}」！`,
-          });
-          return;
-        }
-      } catch (err) {
-        logger.error('material.brand-model.conflict-check.failed');
-        modal.error({
-          centered: true,
-          title: '無法確認原料型態',
-          content: '目前無法完成同廠牌與型號的防重檢查，為避免建立重複原料，請檢查網路後重新儲存。',
-        });
-        return;
-      }
-
       createMutation.mutate(values);
     } else if (viewId) {
       updateMutation.mutate({ code: viewId as any, values });

@@ -98,14 +98,10 @@ describe('MaterialList 新增原料防重檢查', () => {
     });
     api.list.mockReset();
     api.create.mockReset();
-    api.list.mockImplementation((args?: { query?: { Brand?: string } }) => {
-      if (args?.query?.Brand) {
-        return Promise.reject(new Error('Network Error'));
-      }
-      return Promise.resolve({
-        data: { data: { data: [], totalRecords: 0, pageNumber: 1, pageSize: 20 } },
-      });
+    api.list.mockResolvedValue({
+      data: { data: { data: [], totalRecords: 0, pageNumber: 1, pageSize: 20 } },
     });
+    api.create.mockResolvedValue({ data: { data: { code: '3M-8015-0.15-R' } } });
   });
 
   afterEach(() => {
@@ -113,7 +109,7 @@ describe('MaterialList 新增原料防重檢查', () => {
     vi.unstubAllGlobals();
   });
 
-  it('同型號防重查詢 API 失敗時顯示錯誤提示並阻擋呼叫 create API (fail-closed)', async () => {
+  it('新增原料時直接送出 create API，不再執行同廠牌型號型態防重查詢', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <MemoryRouter>
@@ -128,13 +124,19 @@ describe('MaterialList 新增原料防重檢查', () => {
     fireEvent.click(screen.getByRole('button', { name: /新增資料/ }));
     fireEvent.click(await screen.findByRole('button', { name: '模擬送出新增表單' }));
 
-    expect((await screen.findAllByText('無法確認原料型態')).length).toBeGreaterThan(0);
-    expect(
-      screen.getByText('目前無法完成同廠牌與型號的防重檢查，為避免建立重複原料，請檢查網路後重新儲存。'),
-    ).toBeTruthy();
-    await waitFor(() => expect(api.list).toHaveBeenCalledWith({
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith({
+        body: {
+          brand: '3M',
+          modelNo: '8015',
+          materialForm: 'R',
+          code: '3M-8015-0.15-R',
+          name: '測試捲材',
+        },
+      }),
+    );
+    expect(api.list).not.toHaveBeenCalledWith({
       query: { Brand: '3M', ModelNo: '8015', pageSize: -1 },
-    }));
-    expect(api.create).not.toHaveBeenCalled();
+    });
   });
 });
