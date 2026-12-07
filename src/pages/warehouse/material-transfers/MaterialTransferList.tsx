@@ -104,6 +104,11 @@ export default function MaterialTransferList() {
   const [urlParams, setUrlParams] = useSearchParams();
   const [page, setPage] = useState(Number(urlParams.get('page')) || 1);
   const [filters, setFilters] = useState<MaterialTransferFilters>({ pageNumber: page, pageSize: DEFAULT_PAGE_SIZE });
+  const updateFilters = (patch: Partial<MaterialTransferFilters>) => {
+    setFilters((current) => ({ ...current, ...patch, pageNumber: 1 }));
+    setPage(1);
+    setUrlParams((current) => { const next = new URLSearchParams(current); next.set('page', '1'); return next; });
+  };
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<MaterialTransferDto | null>(null);
   const [isEditingDraft, setIsEditingDraft] = useState(false);
@@ -297,15 +302,15 @@ export default function MaterialTransferList() {
   return <PageCard title="原料轉料單" extra={canWrite ? <Button type="primary" onClick={openCreate}>新增轉料單</Button> : null}>
     <Form layout="vertical" className="mb-4">
       <Space wrap align="end">
-        <Form.Item label="單據號碼"><Input allowClear aria-label="篩選單據號碼" value={filters.DocumentNumber} onChange={(event) => setFilters({ ...filters, DocumentNumber: event.target.value || undefined, pageNumber: 1 })} /></Form.Item>
-        <Form.Item label="日期區間"><DatePicker.RangePicker onChange={(values) => setFilters({ ...filters, DateRange: values?.[0] && values[1] ? [values[0].format('YYYY-MM-DD'), values[1].format('YYYY-MM-DD')] : undefined, pageNumber: 1 })} /></Form.Item>
-        <Form.Item label="轉料類別"><Select allowClear aria-label="篩選轉料類別" style={{ width: 170 }} options={Object.entries(typeLabels).map(([value, label]) => ({ value, label }))} onChange={(value: MaterialTransferSubtype | undefined) => setFilters({ ...filters, SubType: value, pageNumber: 1 })} /></Form.Item>
-        <Form.Item label="來源料號"><Input aria-label="篩選來源料號" value={filters.SourceMaterialCode} onChange={(event) => setFilters({ ...filters, SourceMaterialCode: event.target.value || undefined, pageNumber: 1 })} /></Form.Item>
-        <Form.Item label="目的料號"><Input aria-label="篩選目的料號" value={filters.TargetMaterialCode} onChange={(event) => setFilters({ ...filters, TargetMaterialCode: event.target.value || undefined, pageNumber: 1 })} /></Form.Item>
-        <Form.Item label="狀態"><Select allowClear aria-label="篩選狀態" style={{ width: 130 }} options={[{ value: 'Unconfirmed', label: '草稿' }, { value: 'Confirmed', label: '已過帳' }, { value: 'Closed', label: '已結案' }]} onChange={(value) => setFilters({ ...filters, Status: value, pageNumber: 1 })} /></Form.Item>
+        <Form.Item label="單據號碼"><Input allowClear aria-label="篩選單據號碼" value={filters.DocumentNumber} onChange={(event) => updateFilters({ DocumentNumber: event.target.value || undefined })} /></Form.Item>
+        <Form.Item label="日期區間"><DatePicker.RangePicker onChange={(values) => updateFilters({ DateRange: values?.[0] && values[1] ? [values[0].format('YYYY-MM-DD'), values[1].format('YYYY-MM-DD')] : undefined })} /></Form.Item>
+        <Form.Item label="轉料類別"><Select allowClear aria-label="篩選轉料類別" style={{ width: 170 }} options={Object.entries(typeLabels).map(([value, label]) => ({ value, label }))} onChange={(value: MaterialTransferSubtype | undefined) => updateFilters({ SubType: value })} /></Form.Item>
+        <Form.Item label="來源料號"><Input aria-label="篩選來源料號" value={filters.SourceMaterialCode} onChange={(event) => updateFilters({ SourceMaterialCode: event.target.value || undefined })} /></Form.Item>
+        <Form.Item label="目的料號"><Input aria-label="篩選目的料號" value={filters.TargetMaterialCode} onChange={(event) => updateFilters({ TargetMaterialCode: event.target.value || undefined })} /></Form.Item>
+        <Form.Item label="狀態"><Select allowClear aria-label="篩選狀態" style={{ width: 130 }} options={[{ value: 'Unconfirmed', label: '草稿' }, { value: 'Confirmed', label: '已過帳' }, { value: 'Closed', label: '已結案' }]} onChange={(value) => updateFilters({ Status: value })} /></Form.Item>
       </Space>
     </Form>
-    <StandardErpTable<MaterialTransferDto> rowKey="documentNumber" bordered size="small" loading={listQuery.isFetching} columns={columns} dataSource={rows} scroll={{ x: 'max-content' }} pagination={{ current: page, pageSize: filters.pageSize, total: listQuery.data?.data.totalRecords ?? 0, onChange: (current, pageSize) => { setPage(current); setUrlParams({ page: String(current) }); setFilters({ ...filters, pageNumber: current, pageSize }); } }} locale={{ emptyText: <Empty description="目前沒有符合條件的原料轉料單" /> }} />
+    <StandardErpTable<MaterialTransferDto> rowKey="documentNumber" bordered size="small" loading={listQuery.isFetching} columns={columns} dataSource={rows} scroll={{ x: 'max-content' }} pagination={{ current: filters.pageNumber, pageSize: filters.pageSize, total: listQuery.data?.data.totalRecords ?? 0, onChange: (current, pageSize) => { setPage(current); setUrlParams((params) => { const next = new URLSearchParams(params); next.set('page', String(current)); return next; }); setFilters({ ...filters, pageNumber: current, pageSize }); } }} locale={{ emptyText: <Empty description="目前沒有符合條件的原料轉料單" /> }} />
     <Drawer title={editing ? `原料轉料單 ${editing.documentNumber}` : '新增原料轉料單'} open={drawerOpen} width={DRAWER_WIDTH_MAIN} onClose={() => { setDrawerOpen(false); setEditing(null); }} destroyOnHidden>
       {editing && !isEditingDraft ? <div className="space-y-4" tabIndex={-1}>
         {detailQuery.isLoading ? <Typography.Text>載入單據資料中…</Typography.Text> : detail && <>

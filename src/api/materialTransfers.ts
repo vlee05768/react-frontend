@@ -124,25 +124,19 @@ export async function getMaterialTransfers(query: MaterialTransferFilters, signa
   const response = await client.get<ApiResponse<PagedResult<MaterialTransferDto>>, unknown, true>({
     url: '/api/v1/MaterialTransfer',
     query: {
-      pageNumber: 1,
-      pageSize: -1,
+      pageNumber: query.pageNumber,
+      pageSize: query.pageSize,
       DocumentNumber: query.DocumentNumber,
       DateRange: query.DateRange,
       SubType: query.SubType,
-      MaterialCode: query.SourceMaterialCode && !query.TargetMaterialCode ? query.SourceMaterialCode : query.TargetMaterialCode && !query.SourceMaterialCode ? query.TargetMaterialCode : undefined,
+      SourceMaterialCode: query.SourceMaterialCode,
+      TargetMaterialCode: query.TargetMaterialCode,
       Status: query.Status,
     },
     signal,
     throwOnError: true,
   });
-  const result = response.data.data;
-  const filtered = result.data.filter((item) =>
-    (!query.SourceMaterialCode || item.items.some((line) => line.sourceMaterialCode?.includes(query.SourceMaterialCode!))) &&
-    (!query.TargetMaterialCode || item.items.some((line) => line.targetMaterialCode?.includes(query.TargetMaterialCode!)))
-  );
-  const start = (query.pageNumber - 1) * query.pageSize;
-  const data = filtered.slice(start, start + query.pageSize);
-  return { ...response.data, data: { pageNumber: query.pageNumber, pageSize: query.pageSize, totalRecords: filtered.length, totalPages: Math.ceil(filtered.length / query.pageSize), data } };
+  return response.data;
 }
 
 export async function getMaterialTransfer(documentNumber: string, signal?: AbortSignal) {
